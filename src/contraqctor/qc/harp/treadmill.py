@@ -36,18 +36,36 @@ class HarpTreadmillTestSuite(HarpDeviceTypeTestSuite):
     _WHOAMI = 1402
 
     @override
-    def __init__(self, _harp_device: HarpDevice, *, adc_mid_tol_percent: float = 0.05, max_tick_jump: int = 410):
+    def __init__(
+        self,
+        _harp_device: HarpDevice,
+        *,
+        adc_mid_tol_percent: float = 0.05,
+        max_tick_jump: int = 410,
+        wheel_diameter_cm: float = 15.0,
+        pulses_per_revolution: int = 8192,
+        min_distance_cm: float = 1.0,
+    ):
         """Initialize the Treadmill test suite.
 
         Args:
             _harp_device: The Harp Treadmill device to test.
             adc_mid_tol_percent: Tolerance percentage for the median torque value to be around the midpoint of the expected ADC range. Default is 10%.
             max_tick_jump: Maximum allowed jump in encoder ticks between consecutive readings. Default is 410 ticks, which corresponds to 5% of a full revolution for an encoder with 8192 pulses per revolution (PPR).
+            wheel_diameter_cm: Diameter of the treadmill wheel in centimeters, used with
+                ``pulses_per_revolution`` to convert encoder ticks to distance. Default is 15 cm,
+                matching the standard AIND VR foraging rig calibration.
+            pulses_per_revolution: Number of encoder ticks per full wheel revolution. Default is 8192.
+            min_distance_cm: Minimum net distance, in centimeters, the treadmill must travel during
+                the session. Sessions below this are likely duds (e.g. no animal on the rig). Default is 1 cm.
         """
         super().__init__(_harp_device)
         self._harp_device = _harp_device
         self._adc_mid_tol_percent = adc_mid_tol_percent
         self._max_tick_jump = max_tick_jump
+        self._wheel_diameter_cm = wheel_diameter_cm
+        self._pulses_per_revolution = pulses_per_revolution
+        self._min_distance_cm = min_distance_cm
         self._data: pd.DataFrame
 
     @override
@@ -78,17 +96,21 @@ class HarpTreadmillTestSuite(HarpDeviceTypeTestSuite):
             )
         return self.pass_test(dfps, f"Sampling rate is {dfps:.2f} Hz. Expected {fs} Hz")
 
-    def test_encoder(self):
-        """Tests the quality of the treadmill signal by calculating total distance and sudden jumps."""
-        metrics = {}
-
+    def _encoder_tick_deltas(self) -> np.ndarray:
+        """Returns per-sample encoder tick deltas, corrected for signed 32-bit wrap-around."""
         d = self._data["Encoder"].diff().dropna()
         # apply two's complement wrap for signed 32-bit
         mask = 0xFFFFFFFF
         d = d.astype(np.int64) & mask  # force 32-bit space
 
         # reinterpret as signed 32-bit
-        d = np.where(d >= 0x80000000, d - 0x100000000, d)
+        return np.where(d >= 0x80000000, d - 0x100000000, d)
+
+    def test_encoder(self):
+        """Tests the quality of the treadmill signal by calculating total distance and sudden jumps."""
+        metrics = {}
+
+        d = self._encoder_tick_deltas()
         metrics["total_ticks"] = np.sum(d)
         metrics["max_jump"] = np.max(np.abs(d))
         if metrics["total_ticks"] == 0:
@@ -101,6 +123,25 @@ class HarpTreadmillTestSuite(HarpDeviceTypeTestSuite):
                 f"Maximum jump between consecutive encoder readings is {metrics['max_jump']} ticks (expected a maximum of {self._max_tick_jump}), which is unusually high and may indicate signal corruption or missed readings.",
             )
         return self.pass_test(metrics, "All encoder metrics are within expected limits.")
+
+    def test_distance_travelled(self):
+        """Tests that the treadmill travelled at least ``min_distance_cm`` during the session.
+
+        Net displacement is used (rather than the summed absolute path) so that encoder jitter
+        around a resting position does not accumulate into a spurious distance.
+        """
+        cm_per_tick = np.pi * self._wheel_diameter_cm / self._pulses_per_revolution
+        d = self._encoder_tick_deltas()
+        metrics = {
+            "net_distance_cm": float(np.sum(d) * cm_per_tick),
+            "total_path_cm": float(np.sum(np.abs(d)) * cm_per_tick),
+        }
+        if abs(metrics["net_distance_cm"]) < self._min_distance_cm:
+            return self.fail_test(
+                metrics,
+                f"Treadmill travelled {metrics['net_distance_cm']:.2f} cm during the session, below the minimum of {self._min_distance_cm} cm. This session is likely a dud (e.g. no animal on the rig).",
+            )
+        return self.pass_test(metrics, f"Treadmill travelled {metrics['net_distance_cm']:.2f} cm during the session.")
 
     def test_torque_range(self):
         """Tests if the torque signal is within expected nominal ADC range (10-4000)"""
