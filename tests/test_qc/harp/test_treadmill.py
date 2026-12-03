@@ -185,6 +185,42 @@ class TestHarpTreadmillTestSuite:
         assert result.status == Status.FAILED
         assert result.message is not None and "Total ticks is zero" in result.message
 
+    def test_distance_travelled(self, mock_treadmill_device, mock_treadmill_device_zero_ticks):
+        suite = HarpTreadmillTestSuite(mock_treadmill_device)
+        suite.setup_suite()
+        result = suite.test_distance_travelled()
+        assert result.status == Status.PASSED
+        assert result.result["net_distance_cm"] >= 1.0
+
+        suite = HarpTreadmillTestSuite(mock_treadmill_device_zero_ticks)
+        suite.setup_suite()
+        result = suite.test_distance_travelled()
+        assert result.status == Status.FAILED
+        assert result.result["net_distance_cm"] == 0.0
+        assert result.message is not None and "likely a dud" in result.message
+
+        # Raising the threshold above the travelled distance turns a pass into a fail
+        suite = HarpTreadmillTestSuite(mock_treadmill_device, min_distance_cm=1e6)
+        suite.setup_suite()
+        result = suite.test_distance_travelled()
+        assert result.status == Status.FAILED
+
+    def test_distance_travelled_ignores_jitter(self):
+        device = MockHarpDevice(whoami=1402)
+        time_index = np.linspace(0, 10, 1000)
+        encoder = np.tile([0, 1], len(time_index) // 2)  # wheel rocking on a single tick edge
+        sensor_df = pd.DataFrame(
+            {"Encoder": encoder, "Torque": np.full(len(time_index), 2000.0), "MessageType": ["EVENT"] * 1000},
+            index=pd.Index(time_index, name="Seconds"),
+        )
+        device._registers["SensorData"] = MockHarpRegister("SensorData", sensor_df)
+
+        suite = HarpTreadmillTestSuite(device)
+        suite.setup_suite()
+        result = suite.test_distance_travelled()
+        assert result.status == Status.FAILED
+        assert result.result["total_path_cm"] > 1.0
+
     def test_torque_range(self, mock_treadmill_device, mock_treadmill_device_bad_torque):
         suite = HarpTreadmillTestSuite(mock_treadmill_device)
         suite.setup_suite()
