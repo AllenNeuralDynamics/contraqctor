@@ -20,7 +20,7 @@ MKDOCS_YML = ROOT_DIR / "mkdocs.yml"
 API_LABEL = "API Reference"
 
 # Leaving this manual for now.
-DOCUMENTED_MODULES = ["contract", "qc"]
+DOCUMENTED_MODULES = ["contract", "qc", "repair"]
 TO_COPY = ["assets", "examples", "LICENSE"]
 log = logging.getLogger("mkdocs")
 

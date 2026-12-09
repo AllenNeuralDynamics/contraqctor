@@ -110,6 +110,10 @@ nav:
     - core: api/qc/core.md
     - csv: api/qc/csv.md
     - harp: api/qc/harp.md
+  - Repair:
+    - camera: api/repair/camera.md
+    - core: api/repair/core.md
+    - harp: api/repair/harp.md
 - Issues: https://github.com/AllenNeuralDynamics/contraqctor/issues
 - Examples:
   - Contract: doc_examples/contract.md
