@@ -1,76 +1,92 @@
-import dataclasses
-import typing as t
+"""Repair of camera ``ReferenceTime`` values corrupted by a Harp clock-read race.
 
+ATxmega Harp devices read the 16-bit microsecond counter (32 us ticks, 0-31249) one byte
+at a time. If the clock-sync interrupt fires between the two bytes, the high byte reads
+``0xFF``: a single timestamp lands ~1.09 s in the future while its seconds and low byte
+stay intact. The true value is recovered by picking the high byte that places the sample
+between its neighbours.
+"""
+
+import dataclasses
+
+import numpy as np
 import pandas as pd
 
 from ..contract.camera import Camera, CameraData
-from .harp import TimestampRepair, repair_harp_timestamps
+
+_TICK_S = 32e-6
+_TICKS_PER_SECOND = 31250
 
 
-def repair_camera_metadata(
-    metadata: pd.DataFrame, min_jump_s: float = 0.5
-) -> t.Tuple[pd.DataFrame, t.List[TimestampRepair]]:
-    """Repair corrupted Harp ``ReferenceTime`` values in camera metadata.
+def _repair_timestamps(timestamps: np.ndarray, min_jump_s: float) -> np.ndarray:
+    """Return a copy of ``timestamps`` with single-sample forward spikes decoded or interpolated."""
+    t = np.array(timestamps, dtype=float, copy=True)
+    if t.size < 3:
+        return t
+    center = t[1:-1]
+    spikes = np.flatnonzero((center - t[:-2] > min_jump_s) & (center - t[2:] > min_jump_s)) + 1
+    for i in spikes:
+        prev, nxt = t[i - 1], t[i + 1]
+        midpoint = 0.5 * (prev + nxt)
+        ticks = int(round(t[i] / _TICK_S))
+        best = None
+        for seconds in {int(prev), int(nxt)}:
+            micro = ticks - seconds * _TICKS_PER_SECOND
+            if not _TICKS_PER_SECOND <= micro <= 0xFFFF:
+                continue
+            for high in range((_TICKS_PER_SECOND >> 8) + 1):
+                candidate = (seconds * _TICKS_PER_SECOND + (high << 8 | micro & 0xFF)) * _TICK_S
+                if prev < candidate < nxt and (best is None or abs(candidate - midpoint) < abs(best - midpoint)):
+                    best = candidate
+        t[i] = midpoint if best is None else best
+    return t
 
-    ``ReferenceTime`` is the Harp timestamp of the camera trigger event, and is subject to the
-    corruption described in `contraqctor.repair.harp`. Accepts metadata with ``ReferenceTime``
-    either as the index (as loaded by `contraqctor.contract.camera.Camera`) or as a column.
+
+def repair_reference_time(metadata: pd.DataFrame, min_jump_s: float = 0.5) -> pd.DataFrame:
+    """Return a copy of camera metadata with corrupted ``ReferenceTime`` values repaired.
+
+    Works on the raw ``metadata.csv`` (``ReferenceTime`` as a column) or on the metadata
+    loaded by `Camera` (``ReferenceTime`` as the index). Samples that do not match the
+    corruption pattern are replaced by the midpoint of their neighbours.
 
     Args:
-        metadata: Camera metadata as defined by the AIND behavior-videos file standard.
-        min_jump_s: Minimum jump, relative to both neighbours, for a sample to be considered
-            corrupted. See `contraqctor.repair.harp.find_timestamp_spikes`.
+        metadata: Camera metadata.
+        min_jump_s: Minimum jump above both neighbours for a sample to be treated as corrupted.
 
     Returns:
-        A tuple with a repaired copy of the metadata and the list of repairs. The input is not
-        modified.
-
-    Raises:
-        KeyError: If ``ReferenceTime`` is neither the index nor a column of ``metadata``.
+        A repaired copy of ``metadata``.
 
     Examples:
         ```python
         import pandas as pd
-        from contraqctor.repair.camera import repair_camera_metadata
+        from contraqctor.repair.camera import repair_reference_time
 
-        metadata = pd.read_csv("behavior-videos/SideCamera/metadata.csv")
-        repaired, repairs = repair_camera_metadata(metadata)
-        for r in repairs:
-            print(f"row {r.index}: {r.original:.6f} -> {r.repaired:.6f} ({r.method})")
+        metadata = repair_reference_time(pd.read_csv("behavior-videos/SideCamera/metadata.csv"))
         ```
     """
     repaired = metadata.copy()
     if repaired.index.name == "ReferenceTime":
-        times, repairs = repair_harp_timestamps(repaired.index.to_numpy(), min_jump_s=min_jump_s)
-        repaired.index = pd.Index(times, name="ReferenceTime")
-    elif "ReferenceTime" in repaired.columns:
-        times, repairs = repair_harp_timestamps(repaired["ReferenceTime"].to_numpy(), min_jump_s=min_jump_s)
-        repaired["ReferenceTime"] = times
+        repaired.index = pd.Index(_repair_timestamps(repaired.index.to_numpy(), min_jump_s), name="ReferenceTime")
     else:
-        raise KeyError("Metadata has no 'ReferenceTime' index or column.")
-    return repaired, repairs
+        repaired["ReferenceTime"] = _repair_timestamps(repaired["ReferenceTime"].to_numpy(), min_jump_s)
+    return repaired
 
 
-def repair_camera(camera: Camera, min_jump_s: float = 0.5) -> t.Tuple[CameraData, t.List[TimestampRepair]]:
-    """Repair corrupted Harp timestamps in a loaded camera data stream.
+def repair_camera(camera: Camera, min_jump_s: float = 0.5) -> CameraData:
+    """Return the data of a loaded `Camera` with corrupted ``ReferenceTime`` values repaired.
 
     Args:
-        camera: A `contraqctor.contract.camera.Camera` data stream with loaded data.
-        min_jump_s: Minimum jump, relative to both neighbours, for a sample to be considered
-            corrupted. See `contraqctor.repair.harp.find_timestamp_spikes`.
+        camera: A loaded `Camera` data stream.
+        min_jump_s: Minimum jump above both neighbours for a sample to be treated as corrupted.
 
     Returns:
-        A tuple with a new `CameraData` holding the repaired metadata, and the list of repairs.
-        The data stream itself is not modified.
+        A new `CameraData` with repaired metadata. The camera itself is not modified.
 
     Examples:
         ```python
-        from contraqctor.contract.camera import Camera, CameraParams
         from contraqctor.repair.camera import repair_camera
 
-        camera = Camera("SideCamera", reader_params=CameraParams(path="behavior-videos/SideCamera")).load()
-        camera_data, repairs = repair_camera(camera)
+        camera_data = repair_camera(dataset["Behavior"]["SideCamera"])
         ```
     """
-    metadata, repairs = repair_camera_metadata(camera.data.metadata, min_jump_s=min_jump_s)
-    return dataclasses.replace(camera.data, metadata=metadata), repairs
+    return dataclasses.replace(camera.data, metadata=repair_reference_time(camera.data.metadata, min_jump_s))

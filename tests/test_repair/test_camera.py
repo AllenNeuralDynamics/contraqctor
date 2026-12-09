@@ -5,64 +5,65 @@ import pandas as pd
 import pytest
 
 from contraqctor.contract.camera import CameraData
-from contraqctor.repair.camera import repair_camera, repair_camera_metadata
-from contraqctor.repair.harp import HARP_TICK_S, HARP_TICKS_PER_SECOND
+from contraqctor.repair.camera import repair_camera, repair_reference_time
 
-TRUE_TICKS = np.array([30711, 30971, 31231, 31491, 31751])
-CORRUPT_TICKS = TRUE_TICKS.copy()
-CORRUPT_TICKS[2] = 0xFFFF
+TICK_S = 32e-6
+SECONDS = 787718 * 31250
+TRUE = [30711, 30971, 31231, 31491, 31751]
 
 
-def _metadata(ticks: np.ndarray) -> pd.DataFrame:
+def _metadata(ticks) -> pd.DataFrame:
+    ticks = np.asarray(ticks)
     return pd.DataFrame(
         {
-            "ReferenceTime": (787718 * HARP_TICKS_PER_SECOND + ticks) * HARP_TICK_S,
+            "ReferenceTime": (SECONDS + ticks) * TICK_S,
             "CameraFrameNumber": np.arange(len(ticks)),
             "CameraFrameTime": np.arange(len(ticks)) * 8_320_000,
         }
     )
 
 
-@pytest.fixture
-def corrupted():
-    return _metadata(CORRUPT_TICKS)
+@pytest.mark.parametrize(
+    "true, corrupt_value",
+    [
+        (TRUE, 0xFFFF),  # true micro 0x79FF read as 0xFFFF
+        ([30204, 30464, 30724], 0xFF00),  # true micro 0x7700 read as 0xFF00
+    ],
+)
+def test_decodes_corrupted_sample(true, corrupt_value):
+    corrupted = list(true)
+    corrupted[len(true) // 2] = corrupt_value
+    repaired = repair_reference_time(_metadata(corrupted))
+    np.testing.assert_allclose(repaired["ReferenceTime"], _metadata(true)["ReferenceTime"], atol=1e-9)
 
 
-@pytest.fixture
-def expected():
-    return _metadata(TRUE_TICKS)
+def test_falls_back_to_midpoint():
+    metadata = _metadata(TRUE)
+    metadata.loc[2, "ReferenceTime"] += 5.0  # not explainable by a 0xFF high byte
+    repaired = repair_reference_time(metadata)
+    expected = 0.5 * (metadata["ReferenceTime"][1] + metadata["ReferenceTime"][3])
+    assert repaired["ReferenceTime"][2] == pytest.approx(expected)
 
 
-class TestRepairCameraMetadata:
-    def test_reference_time_as_column(self, corrupted, expected):
-        repaired, repairs = repair_camera_metadata(corrupted)
-        assert [r.index for r in repairs] == [2]
-        np.testing.assert_allclose(repaired["ReferenceTime"], expected["ReferenceTime"], atol=1e-9)
-        pd.testing.assert_frame_equal(repaired.drop(columns="ReferenceTime"), corrupted.drop(columns="ReferenceTime"))
-
-    def test_reference_time_as_index(self, corrupted, expected):
-        repaired, repairs = repair_camera_metadata(corrupted.set_index("ReferenceTime"))
-        assert repaired.index.name == "ReferenceTime"
-        assert len(repairs) == 1
-        np.testing.assert_allclose(repaired.index, expected["ReferenceTime"], atol=1e-9)
-
-    def test_does_not_modify_input(self, corrupted):
-        original = corrupted.copy()
-        repair_camera_metadata(corrupted)
-        pd.testing.assert_frame_equal(corrupted, original)
-
-    def test_missing_reference_time(self, corrupted):
-        with pytest.raises(KeyError):
-            repair_camera_metadata(corrupted.drop(columns="ReferenceTime"))
+def test_clean_data_with_index_is_unchanged():
+    metadata = _metadata(TRUE).set_index("ReferenceTime")
+    repaired = repair_reference_time(metadata)
+    pd.testing.assert_frame_equal(repaired, metadata)
+    assert repaired is not metadata
 
 
-class TestRepairCamera:
-    def test_returns_new_camera_data(self, corrupted, expected):
-        data = CameraData(metadata=corrupted.set_index("ReferenceTime"), video_path="video.mp4")
-        camera = MagicMock()
-        camera.data = data
-        new_data, repairs = repair_camera(camera)
-        assert new_data is not data
-        assert new_data.video_path == data.video_path
-        assert len(repairs) == 1
-        np.testing.assert_allclose(new_data.metadata.index, expected["ReferenceTime"], atol=1e-9)
+def test_short_input():
+    metadata = _metadata(TRUE[:2])
+    pd.testing.assert_frame_equal(repair_reference_time(metadata), metadata)
+
+
+def test_repair_camera():
+    corrupted = list(TRUE)
+    corrupted[2] = 0xFFFF
+    metadata = _metadata(corrupted).set_index("ReferenceTime")
+    camera = MagicMock()
+    camera.data = CameraData(metadata=metadata, video_path="video.mp4")
+    data = repair_camera(camera)
+    np.testing.assert_allclose(data.metadata.index, _metadata(TRUE)["ReferenceTime"], atol=1e-9)
+    assert data.video_path == "video.mp4"
+    assert camera.data.metadata is metadata

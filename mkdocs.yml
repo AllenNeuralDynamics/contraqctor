@@ -113,7 +113,6 @@ nav:
   - Repair:
     - camera: api/repair/camera.md
     - core: api/repair/core.md
-    - harp: api/repair/harp.md
 - Issues: https://github.com/AllenNeuralDynamics/contraqctor/issues
 - Examples:
   - Contract: doc_examples/contract.md
