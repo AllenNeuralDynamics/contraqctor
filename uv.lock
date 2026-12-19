@@ -308,6 +308,7 @@ dependencies = [
     { name = "rich" },
     { name = "scipy" },
     { name = "semver" },
+    { name = "typing-extensions" },
 ]
 
 [package.dev-dependencies]
@@ -342,6 +343,7 @@ requires-dist = [
     { name = "rich" },
     { name = "scipy" },
     { name = "semver" },
+    { name = "typing-extensions" },
 ]
 
 [package.metadata.requires-dev]
