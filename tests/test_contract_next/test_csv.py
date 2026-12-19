@@ -81,3 +81,10 @@ def test_csv_details_only_when_loaded(tmp_path):
 def test_delimiter(tmp_path):
     (tmp_path / "a.csv").write_text("x;y\n1;2\n")
     assert list(Csv(tmp_path / "a.csv", delimiter=";").read().columns) == ["x", "y"]
+
+
+def test_reads_utf8_regardless_of_platform_encoding(tmp_path):
+    (tmp_path / "u.csv").write_bytes("\u0394t,x\n\u00b5m,1\n".encode("utf-8"))
+    df = Csv(tmp_path / "u.csv").read()
+    assert list(df.columns) == ["\u0394t", "x"]
+    assert df["\u0394t"][0] == "\u00b5m"

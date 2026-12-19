@@ -34,7 +34,7 @@ class Csv(Reader[pd.DataFrame]):
         Returns:
             The parsed CSV data.
         """
-        with self.resolved_path.open("r") as file:
+        with self.resolved_path.open("r", encoding="utf-8", newline="") as file:
             data = pd.read_csv(file, delimiter=self.delimiter, header=0 if self.strict_header else None)
         if self.index is not None:
             data.set_index(self.index, inplace=True)
