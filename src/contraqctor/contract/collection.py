@@ -410,7 +410,8 @@ class Collection(DataStream[list[DataStream[Any]]]):
 class Dataset(Collection):
     """A versioned root collection.
 
-    ``version`` is a semantic version string, validated when the class is defined.
+    ``version`` is a semantic version string, validated when the class is defined. A dataset
+    declares at most one ``Metadata`` child (the session, rig and task models).
 
     Examples:
         ```python
@@ -434,9 +435,15 @@ class Dataset(Collection):
 
         Raises:
             ValueError: If ``version`` is not a valid semantic version.
+            TypeError: If more than one ``Metadata`` child is declared.
         """
         super().__init_subclass__(**kwargs)
         semver.Version.parse(cls.version)
+        from .metadata import Metadata
+
+        metadata = [attr for attr, child in cls._declared.items() if isinstance(child, Metadata)]
+        if len(metadata) > 1:
+            raise TypeError(f"{cls.__qualname__} declares more than one Metadata: {metadata}.")
 
 
 class _DynamicState:

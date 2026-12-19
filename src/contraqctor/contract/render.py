@@ -51,6 +51,7 @@ _CSS = (
     ".cqc-tree dl{margin:.1em 0 .2em 1.6em;display:grid;grid-template-columns:max-content auto;column-gap:1em}"
     ".cqc-tree dt{opacity:.7}"
     ".cqc-tree dd{margin:0}"
+    ".cqc-tree .cqc-metadata{margin-bottom:.6em;padding-bottom:.4em;border-bottom:1px solid rgba(127,127,127,.4)}"
 )
 
 _Segment = tuple[str, str]
@@ -148,7 +149,9 @@ def _notes(description: dict[str, Any]) -> list[_Segment]:
         One segment per note.
     """
     notes: list[_Segment] = [("note", _detail_note(k, v)) for k, v in (description["details"] or {}).items()]
-    if description["optional"]:
+    if description.get("optional_children"):
+        notes.append(("note", "optional with children"))
+    elif description["optional"]:
         notes.append(("note", "optional"))
     state = description["state"]
     if state is not None:
@@ -169,12 +172,13 @@ def _notes(description: dict[str, Any]) -> list[_Segment]:
     return notes
 
 
-def _line(description: dict[str, Any], *, ascii_only: bool) -> list[_Segment]:
+def _line(description: dict[str, Any], *, ascii_only: bool, type_label: str | None = None) -> list[_Segment]:
     """Build the one-line summary of a node.
 
     Args:
         description: The node's description.
         ascii_only: Use ASCII markers and separators.
+        type_label: The type shown, instead of the one derived from the description.
 
     Returns:
         The segments of the line.
@@ -186,7 +190,7 @@ def _line(description: dict[str, Any], *, ascii_only: bool) -> list[_Segment]:
         markers = _ASCII_MARKERS if ascii_only else _MARKERS
         segments += [(f"marker-{status}", markers[status]), ("", " ")]
     segments.append(("name", description["name"]))
-    segments += [("", "  "), ("type", _type_label(description))]
+    segments += [("", "  "), ("type", type_label or _type_label(description))]
     path = _path_segments(description)
     if path:
         segments += [("", "  "), *path]
@@ -204,10 +208,18 @@ def _line(description: dict[str, Any], *, ascii_only: bool) -> list[_Segment]:
 class _ContractTree(rich.tree.Tree):
     """A tree that re-renders itself with ASCII markers on a console that cannot encode the symbols."""
 
-    def __init__(self, label: rich.text.Text, *, description: dict[str, Any], ascii_only: bool) -> None:
+    def __init__(
+        self,
+        label: rich.text.Text,
+        *,
+        description: dict[str, Any],
+        ascii_only: bool,
+        metadata: rich.tree.Tree | None = None,
+    ) -> None:
         super().__init__(label, guide_style="dim")
         self._description = description
         self._ascii_only = ascii_only
+        self.metadata = metadata
 
     def __rich_console__(
         self, console: rich.console.Console, options: rich.console.ConsoleOptions
@@ -223,14 +235,18 @@ class _ContractTree(rich.tree.Tree):
         """
         if not self._ascii_only and _needs_ascii(options.encoding):
             yield from to_rich(self._description, ascii_only=True).__rich_console__(console, options)
-        else:
-            yield from super().__rich_console__(console, options)
+            return
+        if self.metadata is not None:
+            yield from console.render(self.metadata, options)
+        yield from super().__rich_console__(console, options)
 
 
 def to_rich(description: dict[str, Any], *, ascii_only: bool = False) -> rich.tree.Tree:
     """Build a ``rich`` tree from a description.
 
     Markers: loaded ``●``, absent ``○``, error ``✖``, not loaded ``·`` (ASCII: ``+ o x .``).
+    The dataset's ``metadata`` (when the description has one) is drawn as a separate tree,
+    printed before the stream tree and kept in the returned tree's ``metadata`` attribute.
     Collections have no marker, nor does any node of a description made without state. The
     tree switches to ASCII markers by itself when printed to a console whose encoding cannot
     represent the symbols, so printing it never raises ``UnicodeEncodeError``.
@@ -243,10 +259,10 @@ def to_rich(description: dict[str, Any], *, ascii_only: bool = False) -> rich.tr
         The tree; print it with a ``rich`` console.
     """
 
-    def label(node: dict[str, Any]) -> rich.text.Text:
+    def label(node: dict[str, Any], type_label: str | None = None) -> rich.text.Text:
         """Build the styled line of one node."""
         text = rich.text.Text()
-        for role, part in _line(node, ascii_only=ascii_only):
+        for role, part in _line(node, ascii_only=ascii_only, type_label=type_label):
             text.append(part, style=_RICH_STYLES.get(role, ""))
         return text
 
@@ -255,9 +271,18 @@ def to_rich(description: dict[str, Any], *, ascii_only: bool = False) -> rich.tr
         for child in node["children"] or []:
             add_children(tree.add(label(child)), child)
 
-    tree = _ContractTree(label(description), description=description, ascii_only=ascii_only)
+    metadata_tree = None
+    metadata = description.get("metadata")
+    if metadata is not None:
+        metadata_tree = rich.tree.Tree(label(metadata, _METADATA_LABEL), guide_style="dim")
+        add_children(metadata_tree, metadata)
+    tree = _ContractTree(label(description), description=description, ascii_only=ascii_only, metadata=metadata_tree)
     add_children(tree, description)
     return tree
+
+
+_METADATA_LABEL = "Metadata"
+"""Type shown on the root line of the metadata block."""
 
 
 _GLYPHS = "".join(_MARKERS.values()) + "·"
@@ -341,18 +366,19 @@ def _html_props(description: dict[str, Any]) -> str:
     return f'<dl class="cqc-props">{"".join(groups)}</dl>' if groups else ""
 
 
-def _html_node(description: dict[str, Any]) -> str:
+def _html_node(description: dict[str, Any], type_label: str | None = None) -> str:
     """Render one node and its children as nested ``<details>``.
 
     Args:
         description: The node's description.
+        type_label: The type shown, instead of the one derived from the description.
 
     Returns:
         The HTML of the node.
     """
     summary = "".join(
         f'<span class="cqc-{role}">{html.escape(text)}</span>' if role else html.escape(text)
-        for role, text in _line(description, ascii_only=False)
+        for role, text in _line(description, ascii_only=False, type_label=type_label)
     )
     is_open = " open" if description["kind"] != "stream" else ""
     text = description["description"]
@@ -367,7 +393,9 @@ def to_html(description: dict[str, Any]) -> str:
 
     The fragment is one ``<div class="cqc-tree">`` with a scoped ``<style>`` block and nested
     ``<details>`` elements (collections open). Each summary matches the terminal line; expanding
-    a node shows its settings, details and state. All text is escaped; there is no JavaScript.
+    a node shows its settings, details and state. The dataset's ``metadata``, when present, is a
+    separate ``<div class="cqc-metadata">`` block before the tree. All text is escaped; there is
+    no JavaScript.
 
     Args:
         description: The output of ``describe()`` / ``describe_contract``.
@@ -375,4 +403,6 @@ def to_html(description: dict[str, Any]) -> str:
     Returns:
         The HTML fragment.
     """
-    return f'<div class="cqc-tree"><style>{_CSS}</style>{_html_node(description)}</div>'
+    metadata = description.get("metadata")
+    block = "" if metadata is None else f'<div class="cqc-metadata">{_html_node(metadata, _METADATA_LABEL)}</div>'
+    return f'<div class="cqc-tree"><style>{_CSS}</style>{block}{_html_node(description)}</div>'

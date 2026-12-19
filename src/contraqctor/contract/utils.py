@@ -11,6 +11,7 @@ from contraqctor._typing import ErrorOnLoad
 
 from .base import DataStream, StreamPath
 from .collection import Collection, Dataset, DynamicCollection
+from .metadata import Metadata
 
 __all__ = ["describe_contract"]
 
@@ -25,6 +26,14 @@ def describe_contract(
 
     Everything except ``state`` (and the ``children`` of dynamic collections) depends only on the
     contract class. Describing never loads data.
+
+    The top level holds ``schema_version``, ``metadata`` and the description of ``target``. When
+    ``target`` has exactly one direct ``Metadata`` child, that child is described under
+    ``metadata`` and left out of ``children``; otherwise ``metadata`` is None.
+
+    Each node reports ``optional`` (True when the node is optional, by its own tag or inherited
+    from an ancestor tagged ``optional(..., include_children=True)``) and ``optional_children``
+    (True only on the node that was tagged with ``include_children=True``).
 
     Args:
         target: A stream (usually a dataset instance), or a ``Collection`` subclass. A class is
@@ -51,8 +60,14 @@ def describe_contract(
         target, check_presence = target(), False
     if not isinstance(target, DataStream):
         raise TypeError(f"Expected a stream or a Collection subclass, got {type(target).__name__}.")
-    description: dict[str, Any] = {"schema_version": SCHEMA_VERSION}
-    description.update(_describe_node(target, check_presence=check_presence, sizes=sizes))
+    children = _children(target)
+    metadata = [child for child in children or [] if isinstance(child, Metadata)]
+    split = metadata[0] if len(metadata) == 1 else None
+    description: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "metadata": None if split is None else _describe_node(split, check_presence=check_presence, sizes=sizes),
+    }
+    description.update(_describe_node(target, check_presence=check_presence, sizes=sizes, exclude=split))
     return description
 
 
@@ -251,13 +266,16 @@ def _state(node: DataStream[Any], *, sizes: bool) -> dict[str, Any]:
     }
 
 
-def _describe_node(node: DataStream[Any], *, check_presence: bool, sizes: bool) -> dict[str, Any]:
+def _describe_node(
+    node: DataStream[Any], *, check_presence: bool, sizes: bool, exclude: DataStream[Any] | None = None
+) -> dict[str, Any]:
     """Describe one node and its children.
 
     Args:
         node: The stream.
         check_presence: Whether to include ``state``.
         sizes: Whether to include file sizes in ``state``.
+        exclude: A child left out of ``children`` (the metadata described separately).
 
     Returns:
         The node's description (without ``schema_version``).
@@ -265,6 +283,8 @@ def _describe_node(node: DataStream[Any], *, check_presence: bool, sizes: bool) 
     data_type = node._data_type()
     has_parent = node.parent is not None
     children = _children(node)
+    if children is not None and exclude is not None:
+        children = [child for child in children if child is not exclude]
     description: dict[str, Any] = {
         "name": node.name,
         "type": _qualified_name(type(node)),

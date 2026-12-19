@@ -1,6 +1,6 @@
 """Statically typed, class-declared data contracts."""
 
-from . import camera, csv, harp, json, mux, render, text, utils
+from . import camera, csv, harp, json, metadata, mux, render, text, utils
 from .base import (
     AbsentStreamError,
     AmbiguousPathError,
@@ -14,6 +14,7 @@ from .base import (
     resolve_path,
 )
 from .collection import Collection, Dataset, DynamicCollection, alias, deprecated_alias
+from .metadata import Metadata, MetadataFile
 from .render import print_contract
 from .utils import describe_contract
 
@@ -23,6 +24,8 @@ __all__ = [
     "Collection",
     "DynamicCollection",
     "Dataset",
+    "Metadata",
+    "MetadataFile",
     "optional",
     "alias",
     "deprecated_alias",
@@ -39,6 +42,7 @@ __all__ = [
     "csv",
     "harp",
     "json",
+    "metadata",
     "mux",
     "render",
     "text",
