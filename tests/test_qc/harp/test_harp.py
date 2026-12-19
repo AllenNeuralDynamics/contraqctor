@@ -58,6 +58,7 @@ class MockHarpDevice:
     def __init__(self, name="TestDevice", registers=None, whoami=1234):
         self.name = name
         self.is_absent = False
+        self.optional = False
         self._registers = registers or {}
         self._create_default_registers()
         self.device_schema = MockDeviceReader(whoami=whoami).device
@@ -306,6 +307,14 @@ class TestHarpDeviceTestSuite:
         expected = HarpDeviceTestSuite(mock_harp_device, None).test_request_response()
         assert result.status == Status.SKIPPED
         assert result.message == expected.message
+
+    def test_request_response_skips_unloaded_missing_optional_commands(self, mock_harp_device, tmp_path):
+        """A missing optional commands device skips even when it was never loaded."""
+        commands = optional(HarpDevice(tmp_path / "missing.harp"))
+        assert not commands.is_absent
+
+        suite = HarpDeviceTestSuite(mock_harp_device, commands)
+        assert suite.test_request_response().status == Status.SKIPPED
 
     def test_registers_are_monotonicity(self, mock_harp_device):
         """Test test_registers_are_monotonicity method."""

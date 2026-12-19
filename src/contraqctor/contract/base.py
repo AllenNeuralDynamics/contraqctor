@@ -742,7 +742,7 @@ class DataStream(abc.ABC, Generic[TData]):
         for klass in type(self).__mro__:
             for base in klass.__dict__.get("__orig_bases__", ()):
                 origin = typing.get_origin(base)
-                if not (isinstance(origin, type) and issubclass(origin, DataStream)):
+                if origin not in (DataStream, Reader):
                     continue
                 args = typing.get_args(base)
                 if not args or isinstance(args[0], typing.TypeVar):

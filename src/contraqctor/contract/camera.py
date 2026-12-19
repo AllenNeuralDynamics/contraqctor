@@ -109,7 +109,7 @@ class Camera(Reader[CameraData]):
             FileNotFoundError: If no video file matching the specified name is found.
         """
         root = self.resolved_path
-        with (root / (self.metadata_name + ".csv")).open("r") as f:
+        with (root / (self.metadata_name + ".csv")).open("r", encoding="utf-8", newline="") as f:
             metadata = pd.read_csv(f, header=0)
         required_columns = {"ReferenceTime", "CameraFrameNumber", "CameraFrameTime"}
         if not required_columns.issubset(metadata.columns):

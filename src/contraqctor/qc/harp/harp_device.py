@@ -133,7 +133,8 @@ class HarpDeviceTestSuite(Suite):
 
     def test_request_response(self):
         """Check that each request to the device has a corresponding response"""
-        if self.harp_device_commands is None or self.harp_device_commands.is_absent:
+        cmds = self.harp_device_commands
+        if cmds is None or cmds.is_absent or (cmds.optional and not cmds.exists()):
             return self.skip_test("No harp device commands provided")
 
         op_ctr: pd.DataFrame = self.harp_device_commands["OperationControl"].data

@@ -625,7 +625,8 @@ class DynamicCollection(Reader[list[TStream]], _DynamicState, Generic[TStream]):
         try:
             return cast(TStream, self._attr_index[name])
         except KeyError:
-            raise AttributeError(f"'{cls.__name__}' object has no attribute or child '{name}'") from None
+            state = " (the collection failed to load)" if self.has_error else ""
+            raise AttributeError(f"'{cls.__name__}' object has no attribute or child '{name}'{state}") from None
 
     def __dir__(self) -> list[str]:
         """List members and the attribute forms of loaded children; does not load.
