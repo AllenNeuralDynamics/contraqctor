@@ -25,11 +25,18 @@ print(f"Absent optional streams: {absent}")
 with qc.elevated_skips(False):
     runner = qc.Runner()
     runner.add_suite(qc.harp.HarpDeviceTestSuite(harp_behavior, harp_behavior_commands))
-    runner.add_suite(qc.harp.HarpDeviceTestSuite(harp_sniff_detector, harp_sniff_detector_commands))
+    if harp_sniff_detector.exists():  # optional device
+        runner.add_suite(qc.harp.HarpDeviceTestSuite(harp_sniff_detector, harp_sniff_detector_commands))
     runner.add_suite(qc.harp.HarpDeviceTestSuite(clock_generator, clock_generator_commands))
     runner.add_suite(qc.csv.CsvTestSuite(is_stopped))
-    runner.add_suite(qc.harp.HarpHubTestSuite(clock_generator, [harp_behavior, harp_sniff_detector]))
-    runner.add_suite(qc.harp.HarpSniffDetectorTestSuite(harp_sniff_detector))
+    hub_devices = [harp_behavior] + ([harp_sniff_detector] if harp_sniff_detector.exists() else [])
+    runner.add_suite(qc.harp.HarpHubTestSuite(clock_generator, hub_devices))
+    if harp_sniff_detector.exists():
+        runner.add_suite(qc.harp.HarpSniffDetectorTestSuite(harp_sniff_detector))
     runner.add_suite(qc.camera.CameraTestSuite(camera_test.face_camera))
-    runner.add_suite(qc.contract.ContractTestSuite(errors, exclude=[e.data_stream for e in errors]))
+    runner.add_suite(
+        qc.contract.ContractTestSuite(
+            errors, exclude=[e.data_stream for e in errors if e.data_stream is clock_generator_commands]
+        )
+    )
     results = runner.run_all_with_progress(render_context=False)
