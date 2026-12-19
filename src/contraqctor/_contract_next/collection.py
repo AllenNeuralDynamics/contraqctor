@@ -23,21 +23,7 @@ from .base import DataStream, Reader, TStream, _implicit_loading
 __all__ = ["Collection", "Dataset", "DynamicCollection", "TStream", "alias", "deprecated_alias"]
 
 _LIBRARY_MODULES = frozenset({__name__, _base.__name__})
-_INSTANCE_ATTRIBUTES = frozenset(
-    {
-        "path",
-        "_parent",
-        "_default_name",
-        "_optional",
-        "_name",
-        "_description",
-        "_path_candidates",
-        "_data",
-        "_absent",
-        "_chosen_path",
-        "_children",
-    }
-)
+_INSTANCE_ATTRIBUTES = _base._STATE_ATTRIBUTES | {"_children"}
 
 
 class _AliasBase(Generic[TStream]):
@@ -585,9 +571,14 @@ class DynamicCollection(Reader[list[TStream]], _DynamicState, Generic[TStream]):
     def __iter__(self) -> Iterator[TStream]:
         """Iterate over the children, loading implicitly.
 
+        Under ``implicit_loading(False)`` an unloaded collection is not loaded and has no
+        children, so ``walk()`` and ``collect_errors()`` never raise or load.
+
         Returns:
-            An iterator over the children; empty when errored or absent.
+            An iterator over the children; empty when errored, absent, or unloaded without implicit loading.
         """
+        if not (self.has_data or self.has_error or self.is_absent or _implicit_loading.get()):
+            return iter(())
         return iter(self._loaded_children())
 
     def __getitem__(self, name: str) -> TStream:

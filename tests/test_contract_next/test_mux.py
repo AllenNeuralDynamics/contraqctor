@@ -4,7 +4,7 @@ from typing import Sequence
 
 import pytest
 
-from contraqctor._contract_next.base import Reader, optional
+from contraqctor._contract_next.base import Reader, implicit_loading, optional
 from contraqctor._contract_next.collection import Collection, DynamicCollection
 from contraqctor._contract_next.mux import MapFromPaths
 
@@ -149,3 +149,15 @@ def test_member_and_non_identifier_names_are_bracket_only():
 
 def test_attribute_form_collision_is_load_error():
     assert Named(names=["FaceCamera", "face_camera"]).load().has_error
+
+
+def test_unloaded_dynamic_collection_without_implicit_loading_has_no_children(folder):
+    class C(Collection):
+        things = MapFromPaths("things", factory=PathEcho, include=["*.txt"])
+
+    c = C(folder)
+    with implicit_loading(False):
+        assert [s.name for s in c.walk()] == ["things"] and c.collect_errors() == []
+        assert not c.things.has_data and not c.things.has_error
+        c.load_all()  # explicit: still loads
+        assert [s.name for s in c.walk()] == ["things", "a", "b"]

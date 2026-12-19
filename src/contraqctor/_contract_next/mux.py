@@ -3,7 +3,7 @@
 import os
 from typing import Any, Callable, Sequence, cast
 
-from .base import DataStream
+from .base import DataStream, StreamPath
 from .collection import DynamicCollection, TStream
 
 __all__ = ["MapFromPaths"]
@@ -52,15 +52,15 @@ class MapFromPaths(DynamicCollection[TStream]):
             FileNotFoundError: If the folder does not exist.
             ValueError: If two matches have the same stem.
         """
-        base = cast(Any, self.resolved_path)
+        base = self.resolved_path
         if not base.exists():
             raise FileNotFoundError(f"Folder of stream '{self.resolved_name}' does not exist: {base}")
-        hits: dict[Any, None] = {}
+        hits: dict[StreamPath, None] = {}
         for pattern in self.include:
             for hit in base.glob(pattern):
                 if not any(hit.match(excluded) for excluded in self.exclude):
                     hits[hit] = None
-        by_stem: dict[str, Any] = {}
+        by_stem: dict[str, StreamPath] = {}
         for hit in hits:
             if hit.stem in by_stem:
                 raise ValueError(

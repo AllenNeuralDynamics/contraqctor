@@ -14,7 +14,7 @@ import os
 import pathlib
 import typing
 from contextlib import contextmanager
-from typing import Any, ClassVar, Generic, Iterator, TypeAlias, cast
+from typing import IO, Any, ClassVar, Generic, Iterator, Protocol, TypeAlias, cast, runtime_checkable
 
 from typing_extensions import Self, TypeVar, dataclass_transform
 
@@ -115,11 +115,96 @@ PathInput: TypeAlias = str | os.PathLike[str] | Paths
 """What a stream accepts as ``path``: one path, or several candidates wrapped in ``Paths``."""
 
 
+@runtime_checkable
+class StreamPath(Protocol):
+    """The path API a stream's ``resolved_path`` provides and readers may use.
+
+    ``pathlib.Path`` satisfies it structurally; so can a remote path object (for example an
+    fsspec-backed ``UPath``). Readers use these methods instead of ``str(...)``, ``Path(...)``
+    or the builtin ``open(...)``.
+    """
+
+    def __fspath__(self) -> str:
+        """Return the file system representation of the path."""
+        ...
+
+    def __truediv__(self, key: str | os.PathLike[str], /) -> "StreamPath":
+        """Join the path with ``key``."""
+        ...
+
+    def exists(self) -> bool:
+        """Whether the path exists."""
+        ...
+
+    def is_file(self) -> bool:
+        """Whether the path is a file."""
+        ...
+
+    def is_dir(self) -> bool:
+        """Whether the path is a directory."""
+        ...
+
+    def open(
+        self,
+        mode: Any = ...,
+        buffering: int = ...,
+        encoding: str | None = ...,
+        errors: str | None = ...,
+        newline: str | None = ...,
+    ) -> IO[Any]:
+        """Open the file the path points to."""
+        ...
+
+    def read_text(self, encoding: str | None = ..., errors: str | None = ...) -> str:
+        """Read the file as text."""
+        ...
+
+    def read_bytes(self) -> bytes:
+        """Read the file as bytes."""
+        ...
+
+    def glob(self, pattern: str) -> Iterator["StreamPath"]:
+        """Iterate over the paths under this one that match ``pattern``."""
+        ...
+
+    def match(self, pattern: str, /) -> bool:
+        """Whether the path matches the glob-style ``pattern`` (from the right)."""
+        ...
+
+    def stat(self) -> os.stat_result:
+        """Return the file status."""
+        ...
+
+    def relative_to(self, other: str | os.PathLike[str], /) -> "StreamPath":
+        """Return the path relative to ``other``."""
+        ...
+
+    @property
+    def name(self) -> str:
+        """The final path component."""
+        ...
+
+    @property
+    def stem(self) -> str:
+        """The final path component without its suffix."""
+        ...
+
+    @property
+    def suffix(self) -> str:
+        """The file extension of the final component."""
+        ...
+
+    @property
+    def parent(self) -> "StreamPath":
+        """The logical parent of the path."""
+        ...
+
+
 class AbsentStreamError(FileNotFoundError):
     """Raised by ``.data`` on an optional stream that was loaded and found absent."""
 
 
-def _as_path(value: Any) -> os.PathLike[str]:
+def _as_path(value: Any) -> StreamPath:
     """Convert one path to a path object.
 
     A ``str`` or a plain ``os.PathLike`` becomes a ``pathlib.Path``; an object that already has
@@ -143,7 +228,7 @@ def _as_path(value: Any) -> os.PathLike[str]:
     raise TypeError(f"Expected a str, os.PathLike or Paths(...) as path, got {type(value).__name__}.")
 
 
-def _path_candidates_from(value: Any) -> tuple[os.PathLike[str], ...]:
+def _path_candidates_from(value: Any) -> tuple[StreamPath, ...]:
     """Convert a ``path`` argument to its candidate path objects.
 
     Args:
@@ -179,6 +264,24 @@ def _stem(path: os.PathLike[str]) -> str:
     return pathlib.PurePath(os.fspath(path)).stem
 
 
+_STATE_DEFAULTS: dict[str, Any] = {
+    "_parent": None,
+    "_default_name": None,
+    "_optional": False,
+    "_name": None,
+    "_description": None,
+    "_path_candidates": (),
+    "path": None,
+}
+"""Per-instance state other than the cache, with initial values (set in ``DataStream.__new__``)."""
+
+_CACHE_ATTRIBUTES = ("_data", "_absent", "_chosen_path")
+"""Per-instance cache attributes, reset by ``DataStream._reset_cache``."""
+
+_STATE_ATTRIBUTES = frozenset({*_STATE_DEFAULTS, *_CACHE_ATTRIBUTES})
+"""Names of every per-instance attribute ``DataStream`` creates."""
+
+
 class DataStream(abc.ABC, Generic[TData]):
     """Abstract base of every node in a contract: a stream that has a location and data.
 
@@ -199,20 +302,20 @@ class DataStream(abc.ABC, Generic[TData]):
 
     _is_collection: ClassVar[bool] = False
     _name_from_path: ClassVar[bool] = True
-    _TRANSIENT: ClassVar[tuple[str, ...]] = ("_data", "_absent", "_chosen_path", "_parent")
+    _TRANSIENT: ClassVar[tuple[str, ...]] = (*_CACHE_ATTRIBUTES, "_parent")
 
     path: os.PathLike[str] | None
 
     # Per-instance state, created in ``__new__`` (declarations only; DataStream is not a dataclass).
     _data: Any
     _absent: bool
-    _chosen_path: Any
+    _chosen_path: StreamPath | None
     _parent: "DataStream[Any] | None"
     _default_name: str | None
     _optional: bool
     _name: str | None
     _description: str | None
-    _path_candidates: tuple[os.PathLike[str], ...]
+    _path_candidates: tuple[StreamPath, ...]
 
     def __new__(cls, *args: Any, **kwargs: Any) -> Self:
         """Create the instance and its per-instance state.
@@ -234,14 +337,8 @@ class DataStream(abc.ABC, Generic[TData]):
 
     def _init_state(self) -> None:
         """Create every per-instance attribute with its initial value."""
-        set_ = object.__setattr__
-        set_(self, "_parent", None)
-        set_(self, "_default_name", None)
-        set_(self, "_optional", False)
-        set_(self, "_name", None)
-        set_(self, "_description", None)
-        set_(self, "_path_candidates", ())
-        set_(self, "path", None)
+        for attr, value in _STATE_DEFAULTS.items():
+            object.__setattr__(self, attr, value)
         self._reset_cache()
 
     def _reset_cache(self) -> None:
@@ -378,7 +475,7 @@ class DataStream(abc.ABC, Generic[TData]):
         """All declared candidate paths, primary first; empty when the stream has no path."""
         return self._path_candidates
 
-    def _join(self, candidate: os.PathLike[str]) -> Any:
+    def _join(self, candidate: StreamPath) -> StreamPath:
         """Join a candidate with the parent's resolved path.
 
         Args:
@@ -389,10 +486,10 @@ class DataStream(abc.ABC, Generic[TData]):
         """
         if self._parent is None:
             return candidate
-        return cast(Any, self._parent.resolved_path) / candidate
+        return self._parent.resolved_path / candidate
 
     @property
-    def resolved_path(self) -> os.PathLike[str]:
+    def resolved_path(self) -> StreamPath:
         """Location of the stream: the parent's ``resolved_path`` joined with this stream's path.
 
         With ``Paths``, the first candidate that exists, decided on first access and cached until
@@ -414,7 +511,7 @@ class DataStream(abc.ABC, Generic[TData]):
             object.__setattr__(self, "_chosen_path", chosen)
         return chosen
 
-    def _choose_candidate(self) -> Any:
+    def _choose_candidate(self) -> StreamPath:
         """Pick the first existing candidate, warning when a fallback is used.
 
         Returns:
@@ -729,6 +826,31 @@ class Reader(_StreamFields, DataStream[TData]):  # pyright: ignore[reportIncompa
         Upper("a.txt", suffix="?").data
         ```
     """
+
+    if typing.TYPE_CHECKING:
+        # For type checkers only: the constructor takes ``name`` / ``description`` from the
+        # ``_StreamFields`` dataclass fields, but on an instance they are the ``DataStream``
+        # properties (``name`` is always a ``str``). At runtime the properties are inherited.
+
+        @property
+        def name(self) -> str:  # pyright: ignore[reportIncompatibleVariableOverride]
+            """Name of the stream."""
+            ...
+
+        @name.setter
+        def name(self, value: str | None) -> None:  # pyright: ignore[reportIncompatibleVariableOverride]
+            """Set the explicit name."""
+            ...
+
+        @property
+        def description(self) -> str | None:  # pyright: ignore[reportIncompatibleVariableOverride]
+            """Description of the stream, or None."""
+            ...
+
+        @description.setter
+        def description(self, value: str | None) -> None:  # pyright: ignore[reportIncompatibleVariableOverride]
+            """Set the explicit description."""
+            ...
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Turn the subclass into a dataclass.
