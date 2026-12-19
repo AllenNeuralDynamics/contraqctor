@@ -46,27 +46,32 @@ _CSS = (
     ".cqc-tree details.cqc-d{display:block;border:0;border-radius:0;box-shadow:none;background:none;"
     "margin:0;padding:0;font-size:inherit;overflow:visible}"
     ".cqc-tree details.cqc-d>summary.cqc-s{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 .6em;"
-    "list-style:none;cursor:pointer;margin:0;padding:.12em 0;border:0;border-radius:0;background:none;"
+    "list-style:none;cursor:pointer;margin:0;padding:.15em .3em;border:0;border-radius:3px;background:none;"
     "font-weight:inherit;font-size:inherit;color:inherit;min-height:0}"
     ".cqc-tree details.cqc-d>summary.cqc-s::before,.cqc-tree details.cqc-d>summary.cqc-s::after,"
     ".cqc-tree details.cqc-d[open]>summary.cqc-s::after{content:none!important;display:none!important}"
     ".cqc-tree details.cqc-d>summary.cqc-s::-webkit-details-marker{display:none}"
-    ".cqc-tree details.cqc-d>summary.cqc-s:hover .cqc-name{text-decoration:underline}"
+    ".cqc-tree details.cqc-d>summary.cqc-s:hover{background:color-mix(in srgb,currentColor 6%,transparent)}"
     ".cqc-tree details.cqc-d>summary.cqc-s:focus-visible{outline:2px solid var(--cqc-code);outline-offset:1px}"
     ".cqc-tree .cqc-m{display:inline-block;width:.9em;color:var(--cqc-muted)}"
     ".cqc-tree .cqc-m::before{content:'\\25B8'}"
     ".cqc-tree details.cqc-d[open]>summary>.cqc-m::before{content:'\\25BE'}"
     # One line per node: name, type, file; collections also show their folder and counts.
     ".cqc-tree .cqc-name{font-weight:600}"
-    ".cqc-tree .cqc-group>summary .cqc-name{font-weight:650}"
+    # Collections stand apart from streams: a gap above, a larger name and a rule under the line.
+    ".cqc-tree .cqc-group{margin-top:.55em}"
+    ".cqc-tree .cqc-kids>.cqc-group:first-child{margin-top:.15em}"
+    ".cqc-tree details.cqc-group>summary.cqc-s{border-bottom:1px solid var(--cqc-rule);border-radius:3px 3px 0 0}"
+    ".cqc-tree .cqc-group>summary .cqc-name{font-weight:650;font-size:1.05em}"
+    ".cqc-tree .cqc-group+.cqc-leaf{margin-top:.4em}"
     ".cqc-tree .cqc-type,.cqc-tree .cqc-muted{color:var(--cqc-muted)}"
     ".cqc-tree .cqc-file{color:var(--cqc-muted)}"
     # Children sit behind a thin guide line.
-    ".cqc-tree .cqc-kids{margin:.1em 0 .3em .42em;padding-left:1.05em;border-left:1px solid var(--cqc-rule)}"
+    ".cqc-tree .cqc-kids{margin:.15em 0 .4em .72em;padding-left:1.05em;border-left:1px solid var(--cqc-rule)}"
     # What opens under a stream: its description, then a short list of facts.
     ".cqc-tree .cqc-info{margin:.15em 0 .5em 1.5em;padding:.45em .8em;border-left:2px solid var(--cqc-rule);"
     "max-width:52rem}"
-    ".cqc-tree .cqc-gdesc{margin:0 0 .15em 1.5em;color:var(--cqc-muted);max-width:52rem}"
+    ".cqc-tree .cqc-gdesc{margin:.25em 0 .2em 1.5em;color:var(--cqc-muted);max-width:52rem}"
     ".cqc-tree .cqc-info>p{margin:0 0 .35em}"
     ".cqc-tree .cqc-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.1em 1.2em;margin:0;"
     "font-size:.92em}"
@@ -598,8 +603,10 @@ def _node(description: dict[str, Any], parent: str, folder: str, inherited: bool
     if file:
         line.append(f'<code class="cqc-file">{_esc(file)}</code>')
     line.append(_tags(description, inherited))
+    # Hovering a line shows the description, so it can be read without opening the node.
+    tip = f' title="{_esc(description["description"])}"' if description["description"] else ""
     if not has_children:
-        return f'<details class="cqc-d cqc-leaf"><summary class="cqc-s">{"".join(line)}</summary>{_facts(description, access, folder)}</details>'
+        return f'<details class="cqc-d cqc-leaf"><summary class="cqc-s"{tip}>{"".join(line)}</summary>{_facts(description, access, folder)}</details>'
     errors, absent = _problems(description)
     line.append(f'<span class="cqc-muted">{len(children)} {"item" if len(children) == 1 else "items"}</span>')
     if errors:
@@ -614,7 +621,7 @@ def _node(description: dict[str, Any], parent: str, folder: str, inherited: bool
     if _message(description):
         text += f'<p class="cqc-gdesc">{_message(description)}</p>'
     return (
-        f'<details class="cqc-d cqc-group"{is_open}><summary class="cqc-s">{"".join(line)}</summary>'
+        f'<details class="cqc-d cqc-group"{is_open}><summary class="cqc-s"{tip}>{"".join(line)}</summary>'
         f'{text}<div class="cqc-kids">{kids}</div></details>'
     )
 

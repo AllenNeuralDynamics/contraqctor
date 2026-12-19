@@ -48,6 +48,8 @@ def test_html_is_escaped_fragment(tmp_path):
     html_out = to_html(C(tmp_path).describe())
     assert html_out.startswith('<div class="cqc-tree">') and "<script>" not in html_out
     assert "&lt;b&gt;x&lt;/b&gt;" in html_out and '<details class="cqc-d' in html_out
+    # The description is also the line's tooltip, escaped like everything else.
+    assert '<summary class="cqc-s" title="&lt;b&gt;x&lt;/b&gt;">' in html_out
     assert C(tmp_path)._repr_html_() == html_out
 
 
