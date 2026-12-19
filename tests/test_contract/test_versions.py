@@ -93,20 +93,63 @@ def test_open_infers_from_old_contract_paths(tmp_path):
     assert type(_versions().open(tmp_path)) is V04
 
 
-def test_open_falls_back_to_session_version(tmp_path):
-    _session(tmp_path, {"session_output.json": {"version": "1.0.0"}})
-    assert _versions().infer_version(tmp_path) == "1.0.0"
+def test_session_version_is_never_used(tmp_path):
+    _session(tmp_path, {"session_output.json": {"version": "0.4.0"}, "session_input.json": {"version": "0.4.0"}})
+    assert _versions().infer_version(tmp_path) is None
+
+
+def test_task_without_version_infers_nothing(tmp_path):
+    _session(tmp_path, {"tasklogic_output.json": {"name": "x"}})
+    assert _versions().infer_version(tmp_path) is None
 
 
 def test_explicit_version_skips_inference(tmp_path):
     assert type(_versions().open(tmp_path, version="0.4.1")) is V04
 
 
-def test_missing_version_uses_default_or_raises(tmp_path):
-    with pytest.raises(UnsupportedVersionError, match="Could not find the version"):
-        _versions().open(tmp_path)
-    ds = _versions(default=V1).open(tmp_path)
+def test_missing_version_uses_latest_with_warning(tmp_path, caplog):
+    versions = ContractVersions()
+    versions.register(">=1.0.0", V1)  # registered first, but V04 is not the latest
+    versions.register(">=0.4,<0.5", V04)
+    with caplog.at_level("WARNING", logger="contraqctor.contract"):
+        ds = versions.open(tmp_path)
     assert type(ds) is V1
+    assert "latest registered contract" in caplog.text and "V1" in caplog.text
+
+
+def test_missing_version_prefers_explicit_default(tmp_path, caplog):
+    with caplog.at_level("WARNING", logger="contraqctor.contract"):
+        ds = _versions(default=V04).open(tmp_path)
+    assert type(ds) is V04 and "the default" in caplog.text and "V04" in caplog.text
+
+
+def test_explicit_version_wins_over_default_and_latest(tmp_path):
+    _session(tmp_path, {"tasklogic_output.json": {"version": "1.0.0"}})
+    assert type(_versions(default=V1).open(tmp_path, version="0.4.3")) is V04
+
+
+def test_missing_version_with_nothing_registered_raises(tmp_path):
+    with pytest.raises(UnsupportedVersionError, match="No contract is registered"):
+        ContractVersions().open(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("specs", "expected"),
+    [
+        (["<0.4", ">=0.4,<0.5", ">=1,<2", ">=0.6,<0.7"], 2),
+        (["<0.4"], 0),
+        (["==0.5.*", ">0.5.1"], 1),
+        ([">=1", "~=1.2"], 1),
+        ([">=1", ">=1.0.0"], 0),  # tie: first registered
+    ],
+)
+def test_latest_is_highest_lower_bound(specs, expected):
+    versions = ContractVersions()
+    classes = []
+    for index, spec in enumerate(specs):
+        cls = type(f"D{index}", (Dataset,), {"version": "1.0.0"})
+        classes.append(versions.register(spec, cls))
+    assert versions.latest is classes[expected]
 
 
 def test_unreadable_task_file_is_skipped(tmp_path):
