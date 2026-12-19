@@ -504,9 +504,14 @@ class HarpDevice(DynamicCollection[HarpRegister], _HarpDeviceState, Generic[TMod
             The registers, sorted by address.
 
         Raises:
-            FileNotFoundError: If the ``device.yml`` is needed and cannot be found.
+            FileNotFoundError: If the device folder does not exist, or the ``device.yml`` is
+                needed and cannot be found.
             ValueError: If the ``device.yml`` is invalid.
         """
+        if not self.resolved_path.exists():
+            # Without this check a missing folder would load with every register missing (or,
+            # through ``_folder``, read the parent folder).
+            raise FileNotFoundError(f"Device folder of '{self.resolved_name}' does not exist: {self.resolved_path}")
         folder = self._folder()
         module: Any = self.module
         if module is None:

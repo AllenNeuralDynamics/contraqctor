@@ -350,3 +350,10 @@ def test_chunked_register_resolves_first_chunk(harp_dataset):
     dev = _load(harp_dataset)
     assert dev["RawVoltage"].resolved_path == harp_dataset / "Dev_34_0.bin"
     assert len(dev["RawVoltage"].data) == 4
+
+
+def test_missing_device_folder_is_one_load_error(harp_dataset):
+    yml = harp_dataset / "device.yml"
+    dev = HarpDevice(harp_dataset.parent / "Missing.harp", device_yml_hint=DeviceYmlByFile(path=yml)).load()
+    assert dev.has_error and isinstance(dev._data.exception, FileNotFoundError)
+    assert "Missing.harp" in str(dev._data.exception) and list(dev) == []
