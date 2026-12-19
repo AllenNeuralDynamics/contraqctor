@@ -325,3 +325,28 @@ class TestDeviceYmlCaching:
         responses[url] = _FakeResponse(DEVICE_YML.encode())
         assert harp_contract._fetch_yml_bytes_from_url(url) == DEVICE_YML.encode()
         assert len(calls) == 2
+
+
+def test_register_resolved_path_is_its_file(harp_dataset):
+    dev = _load(harp_dataset)
+    assert dev["RawVoltage"].resolved_path == harp_dataset / "Dev_34.bin"
+    assert dev["RawVoltage"].resolved_path.exists()
+    assert dev["RawVoltage"].path is None  # no declared path of its own
+
+
+def test_missing_register_reports_expected_file(harp_dataset):
+    dev = _load(harp_dataset)
+    missing = dev["NeverLogged"].load()
+    assert missing.resolved_path == harp_dataset / "Dev_37.bin" and not missing.resolved_path.exists()
+    assert "Dev_37.bin" in str(missing._data.exception)
+    described = next(r for r in dev.describe()["children"] if r["name"] == "NeverLogged")
+    assert described["state"]["resolved_path"].endswith("Dev.harp/Dev_37.bin")
+    assert described["state"]["status"] == "error"
+
+
+def test_chunked_register_resolves_first_chunk(harp_dataset):
+    (harp_dataset / "Dev_34.bin").rename(harp_dataset / "Dev_34_0.bin")
+    (harp_dataset / "Dev_34_1.bin").write_bytes((harp_dataset / "Dev_34_0.bin").read_bytes())
+    dev = _load(harp_dataset)
+    assert dev["RawVoltage"].resolved_path == harp_dataset / "Dev_34_0.bin"
+    assert len(dev["RawVoltage"].data) == 4
