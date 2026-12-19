@@ -4,7 +4,14 @@ import json
 
 import pytest
 
-from contraqctor.contract import ContractVersions, Dataset, JsonMetadata, Paths, UnsupportedVersionError
+from contraqctor.contract import (
+    ContractVersions,
+    Dataset,
+    JsonMetadata,
+    Paths,
+    UnsupportedVersionError,
+    VersionRange,
+)
 from contraqctor.contract.json import Json
 from contraqctor.contract.versions import release_version
 
@@ -25,10 +32,7 @@ class NoMetadata(Dataset):
 
 
 def _versions(**kwargs) -> ContractVersions[V04 | V1]:
-    versions = ContractVersions[V04 | V1](**kwargs)
-    versions.register(">=0.4,<0.5", V04)
-    versions.register(">=1.0.0", V1)
-    return versions
+    return ContractVersions(VersionRange(">=0.4,<0.5", V04), VersionRange(">=1.0.0", V1), **kwargs)
 
 
 def _session(root, files):
@@ -66,20 +70,56 @@ def test_release_version_strips_suffixes():
     assert str(release_version("1.2.3-rc.1+abc")) == "1.2.3"
 
 
-def test_register_validates():
-    versions = ContractVersions()
+def test_version_range_validates():
     with pytest.raises(ValueError, match="not a valid version specifier"):
-        versions.register("about one", V1)
+        VersionRange("about one", V1)
     with pytest.raises(TypeError, match="Dataset subclass"):
-        versions.register(">=1", dict)  # type: ignore[arg-type]
-    assert versions.register(">=1", V1) is V1 and versions.entries == ((">=1", V1),)
+        VersionRange(">=1", dict)  # type: ignore[type-var]
+    version_range = VersionRange(">=1", V1)
+    assert version_range == VersionRange(">=1", V1) and version_range.best_effort is None
+    with pytest.raises(AttributeError):
+        version_range.spec = ">=2"  # type: ignore[misc]
+    versions = ContractVersions(version_range)
+    assert versions.ranges == (version_range,)
 
 
-def test_first_registered_range_wins():
-    versions = ContractVersions()
-    versions.register(">=1", V1)
-    versions.register(">=0", V04)
-    assert versions.resolve("1.5") is V1 and versions.resolve("0.1") is V04
+def test_ranges_must_be_version_ranges():
+    with pytest.raises(TypeError, match="VersionRange"):
+        ContractVersions((">=1", V1))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "common"),
+    [
+        (">=0.6", ">=0.6,<0.7", "0.6"),
+        (">=0", ">=1", "1"),
+        ("<0.4", ">=0.3,<0.5", "0.3"),
+        ("<=0.5", ">=0.5,<0.6", "0.5"),
+        ("==0.5.*", ">0.5.1", "0.5.1.0.0.0.1"),
+        ("~=1.2", ">=1.9,<3", "1.9"),
+        (">1.0", "<1.1", "1.0.0.0.0.1"),
+        ("!=0.5", ">=0.5,<0.6", "0.5.0.0.0.1"),
+    ],
+)
+def test_overlapping_ranges_raise(first, second, common):
+    with pytest.raises(ValueError, match=f"'{first}'.*'{second}'.*overlap: both contain {common}"):
+        ContractVersions(VersionRange(first, V1), VersionRange(second, V04))
+
+
+@pytest.mark.parametrize(
+    "specs",
+    [
+        [">=0.5,<0.6", ">=0.6,<0.7"],
+        ["<0.4", ">=0.4,<0.5", ">=1,<2", ">=0.6,<0.7", ">=0.5,<0.6"],
+        ["<=0.5", ">0.5"],
+        ["==0.5.*", ">=0.6"],
+        ["~=1.2", ">=2"],
+        ["~=1.2.3", ">=1.3"],
+        ["==1.0", "==1.0.1"],
+    ],
+)
+def test_adjacent_ranges_are_accepted(specs):
+    ContractVersions(*(VersionRange(spec, type(f"D{index}", (Dataset,), {})) for index, spec in enumerate(specs)))
 
 
 def test_open_infers_from_task_output_then_input(tmp_path):
@@ -108,9 +148,7 @@ def test_explicit_version_skips_inference(tmp_path):
 
 
 def test_missing_version_uses_latest_with_warning(tmp_path, caplog):
-    versions = ContractVersions()
-    versions.register(">=1.0.0", V1)  # registered first, but V04 is not the latest
-    versions.register(">=0.4,<0.5", V04)
+    versions = ContractVersions(VersionRange(">=0.4,<0.5", V04), VersionRange(">=1.0.0", V1))  # V1 is not first
     with caplog.at_level("WARNING", logger="contraqctor.contract"):
         ds = versions.open(tmp_path)
     assert type(ds) is V1
@@ -138,17 +176,14 @@ def test_missing_version_with_nothing_registered_raises(tmp_path):
     [
         (["<0.4", ">=0.4,<0.5", ">=1,<2", ">=0.6,<0.7"], 2),
         (["<0.4"], 0),
-        (["==0.5.*", ">0.5.1"], 1),
-        ([">=1", "~=1.2"], 1),
-        ([">=1", ">=1.0.0"], 0),  # tie: first registered
+        (["==0.5.*", ">=0.6"], 1),
+        (["<1", "~=1.2"], 1),
+        (["==1.0", "==1.0.0.0.1"], 1),
     ],
 )
 def test_latest_is_highest_lower_bound(specs, expected):
-    versions = ContractVersions()
-    classes = []
-    for index, spec in enumerate(specs):
-        cls = type(f"D{index}", (Dataset,), {"version": "1.0.0"})
-        classes.append(versions.register(spec, cls))
+    classes = [type(f"D{index}", (Dataset,), {"version": "1.0.0"}) for index in range(len(specs))]
+    versions = ContractVersions(*(VersionRange(spec, cls) for spec, cls in zip(specs, classes)))
     assert versions.latest is classes[expected]
 
 
@@ -170,8 +205,7 @@ def test_custom_version_source(tmp_path):
 
 
 def test_classes_without_metadata_infer_nothing(tmp_path):
-    versions = ContractVersions(default=NoMetadata)
-    versions.register(">=0", NoMetadata)
+    versions = ContractVersions(VersionRange(">=0", NoMetadata), default=NoMetadata)
     assert versions.infer_version(tmp_path) is None and type(versions.open(tmp_path)) is NoMetadata
 
 
@@ -180,8 +214,7 @@ def test_paths_fallbacks_are_used_for_inference(tmp_path):
         metadata = JsonMetadata("behavior/Logs", task_path=Paths("a.json", "b.json"))
 
     _session(tmp_path, {"b.json": {"version": "3.0.0"}})
-    versions = ContractVersions()
-    versions.register(">=3", Custom)
+    versions = ContractVersions(VersionRange(">=3", Custom))
     assert versions.infer_version(tmp_path) == "3.0.0"
 
 
@@ -196,18 +229,18 @@ def test_version_read_from_typed_metadata_that_fails_validation(tmp_path):
         metadata = Metadata("behavior/Logs", session=Session, rig=Rig, task=Task)
 
     _session(tmp_path, {"tasklogic_output.json": {"version": "2.1.0"}})  # not a valid Task
-    versions = ContractVersions()
-    versions.register(">=2", Typed)
+    versions = ContractVersions(VersionRange(">=2", Typed))
     assert Typed(tmp_path).metadata.task.load().has_error
     assert versions.infer_version(tmp_path) == "2.1.0"
 
 
-def _best_effort_versions(**kwargs) -> ContractVersions:
-    versions = ContractVersions(**kwargs)
-    versions.register(">=1", V1)
-    versions.register(">=0.4,<0.5", V04)
-    versions.register("<0.4", V04, best_effort="no dedicated contract; loaded with the v0.4 contract")
-    return versions
+def _best_effort_versions(**kwargs) -> ContractVersions[V1 | V04]:
+    return ContractVersions(
+        VersionRange(">=1", V1),
+        VersionRange(">=0.4,<0.5", V04),
+        VersionRange("<0.4", V04, best_effort="no dedicated contract; loaded with the v0.4 contract"),
+        **kwargs,
+    )
 
 
 def test_best_effort_range_warns_and_is_recorded(tmp_path, caplog):
@@ -299,3 +332,53 @@ def test_no_version_warning_names_the_contract(tmp_path, caplog):
     with caplog.at_level("WARNING", logger="contraqctor.contract"):
         _versions().open(tmp_path)
     assert f"the latest registered contract, {V1.__module__}.V1 (v1.0.0)" in caplog.text
+
+
+class Output(Dataset):
+    version = "2.0.0"
+    metadata = JsonMetadata("behavior/Logs", task_path="tasklogic_output.json")
+
+
+class Input(Dataset):
+    version = "1.0.0"
+    metadata = JsonMetadata("behavior/Logs", task_path="tasklogic_input.json")
+
+
+def test_inference_reads_primary_locations_before_fallbacks(tmp_path):
+    class A(Dataset):
+        metadata = JsonMetadata("behavior/Logs", task_path=Paths("a.json", "b.json"))
+
+    class B(Dataset):
+        metadata = JsonMetadata("behavior/Logs", task_path=Paths("c.json", "a.json"))
+
+    _session(tmp_path, {"b.json": {"version": "1.0.0"}, "c.json": {"version": "2.0.0"}})
+    # c.json is B's primary; b.json is only A's fallback: c.json wins in either order.
+    for ranges in ((VersionRange("<2", A), VersionRange(">=2", B)), (VersionRange(">=2", B), VersionRange("<2", A))):
+        assert ContractVersions(*ranges).infer_version(tmp_path) == "2.0.0"
+
+
+def test_inference_skips_files_without_a_version(tmp_path):
+    _session(tmp_path, {"tasklogic_output.json": {"name": "x"}, "tasklogic_input.json": {"schema_version": "0.4.1"}})
+    assert _versions().infer_version(tmp_path) == "0.4.1"
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"tasklogic_output.json": {"version": "2.1.0"}, "tasklogic_input.json": {"version": "2.1.0"}},
+        {"tasklogic_input.json": {"version": "1.2.0"}},
+        {"tasklogic_output.json": {"version": "2.0.0"}},
+        {"tasklogic_input.json": {"schema_version": "0.4.0"}},
+    ],
+)
+def test_inference_does_not_depend_on_range_order(tmp_path, files):
+    _session(tmp_path, files)
+    ranges = [
+        VersionRange(">=2", Output),
+        VersionRange(">=1,<2", Input),
+        VersionRange(">=0.4,<0.5", V04),
+        VersionRange("<0.4", V04, best_effort="old"),
+    ]
+    forward, backward = ContractVersions(*ranges), ContractVersions(*reversed(ranges))
+    assert forward.infer_version(tmp_path) == backward.infer_version(tmp_path) is not None
+    assert type(forward.open(tmp_path)) is type(backward.open(tmp_path))

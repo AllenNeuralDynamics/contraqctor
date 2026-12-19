@@ -17,7 +17,7 @@ from .collection import Collection, Dataset, DynamicCollection, alias, deprecate
 from .metadata import BaseMetadata, JsonMetadata, Metadata, MetadataFile
 from .render import print_contract
 from .utils import describe_contract
-from .versions import ContractVersions, UnsupportedVersionError
+from .versions import ContractVersions, UnsupportedVersionError, VersionRange
 
 __all__ = [
     "DataStream",
@@ -31,6 +31,7 @@ __all__ = [
     "MetadataFile",
     "ContractVersions",
     "UnsupportedVersionError",
+    "VersionRange",
     "optional",
     "alias",
     "deprecated_alias",
