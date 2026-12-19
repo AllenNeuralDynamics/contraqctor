@@ -459,7 +459,8 @@ class _DynamicState:
 def _attribute_form(name: str) -> str:
     """Return the snake_case attribute form of a child name.
 
-    ``_`` is inserted at lower-to-upper and acronym-to-word boundaries, the result is lowercased
+    ``_`` is inserted at lower-or-digit-to-upper and acronym-to-word boundaries (digits stay with
+    the word before them: ``IOPort2State`` -> ``io_port2_state``), the result is lowercased
     and non-identifier characters become ``_`` (``FaceCamera`` -> ``face_camera``).
 
     Args:
@@ -468,7 +469,7 @@ def _attribute_form(name: str) -> str:
     Returns:
         The attribute form; it may still not be a valid identifier.
     """
-    snake = re.sub(r"([a-z])([A-Z])", r"\1_\2", name)
+    snake = re.sub(r"([a-z\d])([A-Z])", r"\1_\2", name)
     snake = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", snake)
     return re.sub(r"\W", "_", snake.lower())
 
