@@ -6,6 +6,8 @@ import pandas as pd
 import pytest
 import semver
 
+from contraqctor.contract.base import optional
+from contraqctor.contract.harp import HarpDevice
 from contraqctor.qc.base import Status
 from contraqctor.qc.harp import HarpDeviceTestSuite, HarpHubTestSuite
 
@@ -55,6 +57,7 @@ class MockHarpDevice:
 
     def __init__(self, name="TestDevice", registers=None, whoami=1234):
         self.name = name
+        self.is_absent = False
         self._registers = registers or {}
         self._create_default_registers()
         self.device_schema = MockDeviceReader(whoami=whoami).device
@@ -292,6 +295,17 @@ class TestHarpDeviceTestSuite:
         suite = HarpDeviceTestSuite(mock_harp_device, None)
         result = suite.test_request_response()
         assert result.status == Status.SKIPPED
+
+    def test_request_response_skips_absent_commands(self, mock_harp_device, tmp_path):
+        """An absent optional commands device takes the same skip path as None."""
+        commands = optional(HarpDevice(tmp_path / "missing.harp")).load()
+        assert commands.is_absent
+
+        suite = HarpDeviceTestSuite(mock_harp_device, commands)
+        result = suite.test_request_response()
+        expected = HarpDeviceTestSuite(mock_harp_device, None).test_request_response()
+        assert result.status == Status.SKIPPED
+        assert result.message == expected.message
 
     def test_registers_are_monotonicity(self, mock_harp_device):
         """Test test_registers_are_monotonicity method."""
