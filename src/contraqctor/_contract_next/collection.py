@@ -48,7 +48,7 @@ class _AliasBase(Generic[TStream]):
     def __init__(self, target: TStream) -> None:
         if not isinstance(target, DataStream):
             raise TypeError(f"An alias target must be a stream declared in the same class, got {target!r}.")
-        self._target = target
+        self._target: TStream = target
         self._attr_name: str | None = None
 
     @property
@@ -77,7 +77,7 @@ class _AliasBase(Generic[TStream]):
         target_attr = type(obj)._alias_targets[self._attr_name][0]
         if self._deprecated:
             warnings.warn(_deprecation_message(self._attr_name, target_attr), DeprecationWarning, stacklevel=3)
-        return obj._children[target_attr]
+        return cast(TStream, obj._children[target_attr])
 
 
 def _deprecation_message(alias_name: str | None, target_attr: str) -> str:
@@ -191,6 +191,7 @@ class Collection(DataStream[list[DataStream[Any]]]):
     """
 
     _is_collection: ClassVar[bool] = True
+    _children: dict[str, DataStream[Any]]
     _name_from_path: ClassVar[bool] = False
     _declared: ClassVar[dict[str, DataStream[Any]]] = {}
     _alias_targets: ClassVar[dict[str, tuple[str, bool]]] = {}
@@ -331,7 +332,8 @@ class Collection(DataStream[list[DataStream[Any]]]):
         Args:
             state: The state returned by ``__getstate__``.
         """
-        self.__dict__.update(state)
+        for key, value in state.items():
+            object.__setattr__(self, key, value)
         self._bind_children(self._children)
 
     def _clone(self) -> Self:
@@ -451,6 +453,16 @@ class Dataset(Collection):
         semver.Version.parse(cls.version)
 
 
+class _DynamicState:
+    """Declarations of ``DynamicCollection`` per-instance indexes.
+
+    Kept on a plain (non-dataclass) base so they are not taken for dataclass fields.
+    """
+
+    _child_index: dict[str, Any]
+    _attr_index: dict[str, Any]
+
+
 def _attribute_form(name: str) -> str:
     """Return the snake_case attribute form of a child name.
 
@@ -468,7 +480,7 @@ def _attribute_form(name: str) -> str:
     return re.sub(r"\W", "_", snake.lower())
 
 
-class DynamicCollection(Reader[list[TStream]], Generic[TStream]):
+class DynamicCollection(Reader[list[TStream]], _DynamicState, Generic[TStream]):
     """A collection whose children are discovered when it is loaded.
 
     Subclasses declare settings as fields and implement ``_read() -> list[TStream]``. After a
@@ -501,7 +513,7 @@ class DynamicCollection(Reader[list[TStream]], Generic[TStream]):
                 self._index_children(self._data)
             except (TypeError, ValueError) as exc:
                 self._reset_cache()
-                object.__setattr__(self, "_data", ErrorOnLoad(self, exception=exc))
+                object.__setattr__(self, "_data", ErrorOnLoad(cast(Any, self), exception=exc))
         return self
 
     def _index_children(self, children: Any) -> None:

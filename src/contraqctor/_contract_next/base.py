@@ -203,6 +203,17 @@ class DataStream(abc.ABC, Generic[TData]):
 
     path: os.PathLike[str] | None
 
+    # Per-instance state, created in ``__new__`` (declarations only; DataStream is not a dataclass).
+    _data: Any
+    _absent: bool
+    _chosen_path: Any
+    _parent: "DataStream[Any] | None"
+    _default_name: str | None
+    _optional: bool
+    _name: str | None
+    _description: str | None
+    _path_candidates: tuple[os.PathLike[str], ...]
+
     def __new__(cls, *args: Any, **kwargs: Any) -> Self:
         """Create the instance and its per-instance state.
 
@@ -397,9 +408,11 @@ class DataStream(abc.ABC, Generic[TData]):
             return self._parent.resolved_path
         if len(candidates) == 1:
             return self._join(candidates[0])
-        if self._chosen_path is None:
-            object.__setattr__(self, "_chosen_path", self._choose_candidate())
-        return self._chosen_path
+        chosen = self._chosen_path
+        if chosen is None:
+            chosen = self._choose_candidate()
+            object.__setattr__(self, "_chosen_path", chosen)
+        return chosen
 
     def _choose_candidate(self) -> Any:
         """Pick the first existing candidate, warning when a fallback is used.
@@ -467,7 +480,7 @@ class DataStream(abc.ABC, Generic[TData]):
         try:
             data: Any = self.read()
         except Exception as exc:  # pylint: disable=broad-except
-            data = ErrorOnLoad(self, exception=self._explain_error(exc))
+            data = ErrorOnLoad(cast(Any, self), exception=self._explain_error(exc))
         object.__setattr__(self, "_data", data)
         return self
 
@@ -698,7 +711,7 @@ _UNCACHED_FIELDS = frozenset({"name", "description"})
 
 
 @dataclass_transform(kw_only_default=True, field_specifiers=(dataclasses.field,))
-class Reader(_StreamFields, DataStream[TData]):
+class Reader(_StreamFields, DataStream[TData]):  # pyright: ignore[reportIncompatibleVariableOverride]
     """A stream that reads. Annotated class attributes of a subclass are its settings.
 
     Every subclass is turned into a dataclass when it is defined: its settings are
