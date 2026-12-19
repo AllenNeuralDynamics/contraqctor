@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from contraqctor._contract_next.base import optional
-from contraqctor._contract_next.collection import Collection, Dataset, alias, deprecated_alias
+from contraqctor.contract.base import optional
+from contraqctor.contract.collection import Collection, Dataset, alias, deprecated_alias
 
 from .test_base import Echo
 

@@ -1,27 +1,42 @@
-from . import camera, csv, harp, json, mux, text, utils
+"""Statically typed, class-declared data contracts."""
+
+from . import camera, csv, harp, json, mux, render, text, utils
 from .base import (
-    Dataset,
+    AbsentStreamError,
     DataStream,
-    DataStreamCollection,
-    DataStreamCollectionBase,
-    FilePathBaseParam,
+    Paths,
+    Reader,
+    StreamPath,
     implicit_loading,
+    local_file,
+    optional,
 )
-from .utils import print_data_stream_tree
+from .collection import Collection, Dataset, DynamicCollection, alias, deprecated_alias
+from .render import print_contract
+from .utils import describe_contract
 
 __all__ = [
     "DataStream",
-    "FilePathBaseParam",
-    "DataStreamCollection",
+    "Reader",
+    "Collection",
+    "DynamicCollection",
     "Dataset",
-    "DataStreamCollectionBase",
+    "optional",
+    "alias",
+    "deprecated_alias",
+    "Paths",
+    "StreamPath",
+    "AbsentStreamError",
     "implicit_loading",
-    "print_data_stream_tree",
+    "local_file",
+    "describe_contract",
+    "print_contract",
     "camera",
     "csv",
     "harp",
     "json",
     "mux",
+    "render",
     "text",
     "utils",
 ]

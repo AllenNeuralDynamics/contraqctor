@@ -4,7 +4,7 @@ from pathlib import Path
 
 from typing_extensions import assert_type
 
-from contraqctor._contract_next.base import StreamPath
+from contraqctor.contract.base import StreamPath
 
 from .test_base import Echo
 

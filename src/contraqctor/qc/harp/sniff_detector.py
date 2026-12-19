@@ -33,7 +33,7 @@ class HarpSniffDetectorTestSuite(HarpDeviceTypeTestSuite):
         from contraqctor.qc.base import Runner
 
         # Create and load the sniff detector device
-        device = HarpDevice("sniff", reader_params=params).load()
+        device = HarpDevice("SniffDetector.harp").load()
 
         # Create the test suite with custom thresholds
         suite = HarpSniffDetectorTestSuite(

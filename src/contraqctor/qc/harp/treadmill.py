@@ -22,7 +22,7 @@ class HarpTreadmillTestSuite(HarpDeviceTypeTestSuite):
         from contraqctor.qc.base import Runner
 
         # Create and load the treadmill device
-        device = HarpDevice("treadmill", reader_params=params).load()
+        device = HarpDevice("Treadmill.harp").load()
 
         # Create the test suite with custom thresholds
         suite = HarpTreadmillTestSuite(device)

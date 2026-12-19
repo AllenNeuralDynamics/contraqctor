@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from contraqctor._contract_next.base import (
+from contraqctor.contract.base import (
     AbsentStreamError,
     Paths,
     Reader,

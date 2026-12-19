@@ -27,8 +27,8 @@ class HarpDeviceTestSuite(Suite):
         from contraqctor.qc.base import Runner
 
         # Create HarpDevice streams
-        device = HarpDevice("behavior", reader_params=params).load()
-        commands = HarpDevice("behavior_commands", reader_params=command_params).load()
+        device = HarpDevice("behavior.harp").load()
+        commands = HarpDevice("HarpCommands/behavior.harp", name="behavior_commands").load()
 
         # Create and run test suite
         suite = HarpDeviceTestSuite(device, commands, min_core_version="1.2.0")
@@ -298,9 +298,9 @@ class HarpHubTestSuite(Suite):
         from contraqctor.qc.base import Runner
 
         # Create HarpDevice streams
-        clock_gen = HarpDevice("clock_gen", reader_params=clock_params).load()
-        device1 = HarpDevice("device1", reader_params=params1).load()
-        device2 = HarpDevice("device2", reader_params=params2).load()
+        clock_gen = HarpDevice("ClockGenerator.harp").load()
+        device1 = HarpDevice("Behavior.harp").load()
+        device2 = HarpDevice("Treadmill.harp").load()
 
         # Create and run hub test suite
         suite = HarpHubTestSuite(clock_gen, [device1, device2])

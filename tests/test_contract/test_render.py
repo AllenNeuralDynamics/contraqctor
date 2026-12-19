@@ -5,11 +5,11 @@ from pathlib import Path
 import rich.tree
 from rich.console import Console
 
-from contraqctor._contract_next.base import Paths
-from contraqctor._contract_next.collection import Collection
-from contraqctor._contract_next.mux import MapFromPaths
-from contraqctor._contract_next.render import print_contract, to_html, to_rich
-from contraqctor._contract_next.utils import describe_contract
+from contraqctor.contract.base import Paths
+from contraqctor.contract.collection import Collection
+from contraqctor.contract.mux import MapFromPaths
+from contraqctor.contract.render import print_contract, to_html, to_rich
+from contraqctor.contract.utils import describe_contract
 
 from .test_base import Echo
 from .test_collection import Root

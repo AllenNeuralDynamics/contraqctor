@@ -22,13 +22,13 @@ class ContractTestSuite(Suite):
         from contraqctor.qc.base import Runner
 
         # Create and attempt to load a dataset
-        dataset = create_complex_dataset()
-        loading_errors = dataset.load_all(strict=False)
+        dataset = MyDataset("data/session")
+        loading_errors = dataset.load_all().collect_errors()
 
         # Create test suite to analyze loading errors
         suite = ContractTestSuite(
             loading_errors,
-            exclude=[dataset["optional_stream"]]  # Exclude known problematic stream
+            exclude=[dataset.flaky_stream]  # Exclude known problematic stream
         )
 
         # Run tests

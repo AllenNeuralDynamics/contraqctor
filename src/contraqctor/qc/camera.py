@@ -28,13 +28,12 @@ class CameraTestSuite(Suite):
 
     Examples:
         ```python
-        from contraqctor.contract.camera import Camera, CameraParams
+        from contraqctor.contract.camera import Camera
         from contraqctor.qc.camera import CameraTestSuite
         from contraqctor.qc.base import Runner
 
         # Create and load a camera data stream
-        params = CameraParams(path="recordings/session1/")
-        camera_stream = Camera("front_camera", reader_params=params).load()
+        camera_stream = Camera("recordings/camera1", name="front_camera").load()
 
         # Create test suite with validation parameters
         suite = CameraTestSuite(

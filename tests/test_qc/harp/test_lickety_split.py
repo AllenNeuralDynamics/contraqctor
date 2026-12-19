@@ -42,7 +42,7 @@ class MockHarpDevice:
             registers={"WhoAmI": {}, "LickState": {}, "TimestampSeconds": {}},
         )
         lick_channels = enum.IntFlag("LickChannels", {"CHANNEL0": 0x1, "CHANNEL1": 0x2})
-        self.dataset_reader = Mock(device_module=Mock(LickChannels=lick_channels))
+        self.device_module = Mock(LickChannels=lick_channels)
 
     def _create_default_registers(self):
         if not self._registers:

@@ -2,10 +2,10 @@ import json
 import types
 from pathlib import Path
 
-from contraqctor._contract_next.base import Paths, optional
-from contraqctor._contract_next.collection import Collection
-from contraqctor._contract_next.mux import MapFromPaths
-from contraqctor._contract_next.utils import _to_json, describe_contract
+from contraqctor.contract.base import Paths, optional
+from contraqctor.contract.collection import Collection
+from contraqctor.contract.mux import MapFromPaths
+from contraqctor.contract.utils import _to_json, describe_contract
 
 from .test_base import Echo
 from .test_collection import Root

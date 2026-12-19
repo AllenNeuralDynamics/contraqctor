@@ -9,27 +9,14 @@ import pytest
 from pydantic import BaseModel
 
 os.environ["MPLBACKEND"] = "Agg"
-from contraqctor.contract.base import (
-    DataStream,
-    FilePathBaseParam,
-)
+from contraqctor.contract.base import Reader
 
 
-class SimpleParams(FilePathBaseParam):
-    """Simple params implementation for testing."""
-
-    pass
-
-
-class SimpleDataStream(DataStream[str, SimpleParams]):
+class SimpleDataStream(Reader[str]):
     """Simple DataStream implementation for testing."""
 
-    @staticmethod
-    def _reader(params: SimpleParams) -> str:
-        with open(params.path, "r") as f:
-            return f.read()
-
-    make_params = SimpleParams
+    def _read(self) -> str:
+        return self.resolved_path.read_text()
 
 
 @pytest.fixture
