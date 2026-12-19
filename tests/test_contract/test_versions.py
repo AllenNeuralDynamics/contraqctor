@@ -200,3 +200,102 @@ def test_version_read_from_typed_metadata_that_fails_validation(tmp_path):
     versions.register(">=2", Typed)
     assert Typed(tmp_path).metadata.task.load().has_error
     assert versions.infer_version(tmp_path) == "2.1.0"
+
+
+def _best_effort_versions(**kwargs) -> ContractVersions:
+    versions = ContractVersions(**kwargs)
+    versions.register(">=1", V1)
+    versions.register(">=0.4,<0.5", V04)
+    versions.register("<0.4", V04, best_effort="no dedicated contract; loaded with the v0.4 contract")
+    return versions
+
+
+def test_best_effort_range_warns_and_is_recorded(tmp_path, caplog):
+    with caplog.at_level("WARNING", logger="contraqctor.contract"):
+        ds = _best_effort_versions().open(tmp_path, version="0.3.0")
+    assert type(ds) is V04 and ds.best_effort == "no dedicated contract; loaded with the v0.4 contract"
+    assert "'0.3.0'" in caplog.text and "V04" in caplog.text and "no dedicated contract" in caplog.text
+    description = ds.describe()
+    assert description["version"] == "0.4.0" and description["best_effort"] == ds.best_effort
+
+
+def test_exact_range_is_not_best_effort(tmp_path, caplog):
+    with caplog.at_level("WARNING", logger="contraqctor.contract"):
+        ds = _best_effort_versions().open(tmp_path, version="0.4.1")
+    assert ds.best_effort is None and ds.describe()["best_effort"] is None and caplog.records == []
+    assert V04(tmp_path).best_effort is None  # instances not opened through a best-effort range
+
+
+def test_best_effort_shows_in_render(tmp_path):
+    import io
+
+    import rich.console
+
+    from contraqctor.contract import print_contract
+
+    buffer = io.StringIO()
+    ds = _best_effort_versions().open(tmp_path, version="0.2")
+    print_contract(ds, console=rich.console.Console(file=buffer, width=200, color_system=None))
+    assert "best effort: no dedicated contract" in buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [("1.0.0-rc.1", True), ("1.0.0rc1", True), ("1.0.0-alpha+b", True), ("1.0.0", False), ("1.0.0+build.5", False)],
+)
+def test_is_prerelease(version, expected):
+    from contraqctor.contract.versions import is_prerelease
+
+    assert is_prerelease(version) is expected
+
+
+def test_prerelease_accept_is_silent(caplog):
+    with caplog.at_level("WARNING", logger="contraqctor.contract"):
+        assert _versions().resolve("1.0.0-rc.1") is V1
+    assert caplog.records == []
+
+
+def test_prerelease_warn(tmp_path, caplog):
+    with caplog.at_level("WARNING", logger="contraqctor.contract"):
+        ds = _versions(prerelease="warn").open(tmp_path, version="1.2.0-rc.1")
+    assert type(ds) is V1 and "'1.2.0-rc.1' is a pre-release" in caplog.text
+
+
+def test_prerelease_warn_applies_to_inferred_versions(tmp_path, caplog):
+    _session(tmp_path, {"tasklogic_output.json": {"version": "1.0.0-beta"}})
+    with caplog.at_level("WARNING", logger="contraqctor.contract"):
+        assert type(_versions(prerelease="warn").open(tmp_path)) is V1
+    assert "pre-release" in caplog.text
+
+
+def test_prerelease_error():
+    with pytest.raises(UnsupportedVersionError, match="pre-release"):
+        _versions(prerelease="error").resolve("1.0.0-rc.1")
+    assert _versions(prerelease="error").resolve("1.0.0+build") is V1
+
+
+def test_invalid_prerelease_policy():
+    with pytest.raises(ValueError, match="prerelease"):
+        ContractVersions(prerelease="maybe")  # type: ignore[arg-type]
+
+
+def test_describe_a_version():
+    from contraqctor.contract import describe_contract
+
+    d = _versions().describe("0.4.2")
+    assert d == describe_contract(V04, check_presence=False)
+    assert d["name"] == "V04" and d["state"] is None and d["metadata"]["name"] == "metadata"
+    with pytest.raises(UnsupportedVersionError):
+        _versions().describe("0.5.0")
+
+
+def test_open_accepts_the_dataset_function_signature(tmp_path):
+    dataset = _versions().open
+    assert type(dataset(tmp_path, version="0.4.0")) is V04
+    assert type(dataset(tmp_path, "1.0.0")) is V1
+
+
+def test_no_version_warning_names_the_contract(tmp_path, caplog):
+    with caplog.at_level("WARNING", logger="contraqctor.contract"):
+        _versions().open(tmp_path)
+    assert f"the latest registered contract, {V1.__module__}.V1 (v1.0.0)" in caplog.text
