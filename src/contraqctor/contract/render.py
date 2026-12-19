@@ -35,68 +35,44 @@ _RICH_STYLES = {
 }
 
 _CSS = (
-    # Theme: follows the host page (docs theme or notebook); one blue for the Python expressions.
-    ".cqc-tree{--cqc-muted:color-mix(in srgb,currentColor 62%,transparent);"
-    "--cqc-rule:color-mix(in srgb,currentColor 15%,transparent);--cqc-code:#3a78c4;"
-    "--cqc-err:#c4402f;--cqc-warn:#a8770e;line-height:1.45;max-width:64rem}"
-    # Undo host styling of details/summary/code (Material turns details into admonition boxes).
-    ".cqc-tree details,.cqc-tree summary{border:0;border-radius:0;box-shadow:none;background:none;"
-    "margin:0;padding:0;font-size:inherit;overflow:visible}"
-    ".cqc-tree summary::after,.cqc-tree summary::-webkit-details-marker{display:none;content:none}"
+    # Follows the host page's font and colors; one blue for Python expressions.
+    ".cqc-tree{--cqc-muted:color-mix(in srgb,currentColor 60%,transparent);"
+    "--cqc-rule:color-mix(in srgb,currentColor 14%,transparent);--cqc-code:#2f6db3;"
+    "--cqc-err:#c4402f;--cqc-warn:#a8770e;line-height:1.5}"
     ".cqc-tree code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;"
-    "background:none;padding:0;border-radius:0;color:inherit;overflow-wrap:anywhere}"
+    "background:none;padding:0;border-radius:0;color:inherit;word-break:normal}"
+    ".cqc-tree .cqc-table code,.cqc-tree .cqc-shead code{font-size:.95em}"
     ".cqc-tree p{margin:0}"
-    # Heading of the dataset.
-    ".cqc-tree .cqc-head{margin:0 0 1.2em}"
-    ".cqc-tree .cqc-title{font-size:1.35em;font-weight:650}"
-    ".cqc-tree .cqc-sub{color:var(--cqc-muted)}"
-    ".cqc-tree .cqc-head .cqc-desc{margin-top:.35em}"
-    # Groups: a heading line with a rule, children indented behind a left rule.
-    ".cqc-tree .cqc-group{margin:.5em 0 .2em}"
-    ".cqc-tree .cqc-group>summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;"
-    "align-items:baseline;gap:.15em .7em;padding:.45em 0 .35em;border-bottom:1px solid var(--cqc-rule)}"
-    ".cqc-tree .cqc-group>summary::before{content:'\\25B8';display:inline-block;width:1em;"
-    "color:var(--cqc-muted);margin-right:-.4em}"
-    ".cqc-tree .cqc-group[open]>summary::before{content:'\\25BE'}"
-    ".cqc-tree .cqc-group>summary:focus-visible{outline:2px solid var(--cqc-code);outline-offset:2px}"
-    ".cqc-tree .cqc-gname{font-weight:650;font-size:1.06em}"
-    ".cqc-tree .cqc-gwhere{margin-left:auto;display:flex;flex-wrap:wrap;align-items:baseline;gap:.15em .9em}"
-    ".cqc-tree .cqc-group>.cqc-desc,.cqc-tree .cqc-group>.cqc-message,"
-    ".cqc-tree .cqc-group>.cqc-settings{margin:.35em 0 0 1.35em}"
-    ".cqc-tree .cqc-body{margin:.2em 0 0 .4em;padding-left:1.1em;border-left:2px solid var(--cqc-rule)}"
-    # Rows: who it is and how to reach it | where it lives and what it loads as; then prose.
-    ".cqc-tree .cqc-row{display:flex;flex-wrap:wrap;column-gap:1.5em;row-gap:.15em;padding:.55em 0;"
-    "border-bottom:1px solid var(--cqc-rule)}"
-    ".cqc-tree .cqc-id,.cqc-tree .cqc-where{flex:1 1 17em;min-width:0}"
-    ".cqc-tree .cqc-id{display:flex;flex-wrap:wrap;align-items:baseline;align-content:flex-start;column-gap:.45em}"
-    ".cqc-tree .cqc-where{display:flex;flex-direction:column}"
-    ".cqc-tree .cqc-row>.cqc-desc,.cqc-tree .cqc-row>.cqc-message{flex:1 1 100%}"
-    ".cqc-tree .cqc-name{font-weight:600}"
+    # Dataset heading.
+    ".cqc-tree .cqc-head{margin:0 0 .5em}"
+    ".cqc-tree .cqc-title{font-size:1.4em;font-weight:650;line-height:1.25}"
+    ".cqc-tree .cqc-sub,.cqc-tree .cqc-muted{color:var(--cqc-muted)}"
+    ".cqc-tree .cqc-head p{margin-top:.4em;max-width:75ch}"
+    # One section per collection: heading line, description, table of its streams.
+    ".cqc-tree .cqc-section{margin:2.2em 0 0}"
+    ".cqc-tree .cqc-shead{display:flex;flex-wrap:wrap;align-items:baseline;gap:.15em 1em;"
+    "padding-bottom:.35em;border-bottom:2px solid var(--cqc-rule)}"
+    ".cqc-tree .cqc-sname{font-weight:650;font-size:1.12em}"
+    ".cqc-tree .cqc-folder{margin-left:auto}"
+    ".cqc-tree .cqc-section>p{margin:.6em 0 0;max-width:75ch}"
+    ".cqc-tree .cqc-scroll{overflow-x:auto;margin-top:.5em}"
+    ".cqc-tree .cqc-table{border-collapse:collapse;width:100%;min-width:44em;table-layout:fixed;font-size:.92em;display:table;margin:0;"
+    "border:0;box-shadow:none;border-radius:0}"
+    ".cqc-tree .cqc-table th,.cqc-tree .cqc-table td{text-align:left;vertical-align:top;"
+    "padding:.5em 1.4em .5em 0;border:0;border-bottom:1px solid var(--cqc-rule);background:none;min-width:0}"
+    ".cqc-tree .cqc-table th{font-weight:600;color:var(--cqc-muted);font-size:.92em}"
+    ".cqc-tree .cqc-table td:last-child,.cqc-tree .cqc-table th:last-child{padding-right:0}"
+    # The same column widths in every section, so the tables line up down the page.
+    ".cqc-tree .cqc-c-attr{width:22%}.cqc-tree .cqc-c-file{width:22%}.cqc-tree .cqc-c-reader{width:16%}"
+    ".cqc-tree .cqc-table td code{overflow-wrap:anywhere}"
     ".cqc-tree .cqc-access{color:var(--cqc-code)}"
-    ".cqc-tree .cqc-id .cqc-access{flex-basis:100%}"
-    ".cqc-tree .cqc-else,.cqc-tree .cqc-what,.cqc-tree .cqc-count{color:var(--cqc-muted);font-size:.9em}"
-    ".cqc-tree .cqc-desc{max-width:72ch}"
+    ".cqc-tree .cqc-line{display:block;color:var(--cqc-muted);font-size:.9em}"
     # Tags and problems.
-    ".cqc-tree .cqc-tag{font-size:.78em;color:var(--cqc-muted);border:1px solid var(--cqc-rule);"
-    "border-radius:3px;padding:0 .4em;white-space:nowrap}"
+    ".cqc-tree .cqc-tag{display:inline-block;font-size:.8em;color:var(--cqc-muted);"
+    "border:1px solid var(--cqc-rule);border-radius:3px;padding:0 .4em;margin:.15em .3em 0 0;white-space:nowrap}"
     ".cqc-tree .cqc-error{color:var(--cqc-err);border-color:currentColor}"
     ".cqc-tree .cqc-absent{color:var(--cqc-warn);border-color:currentColor}"
-    ".cqc-tree .cqc-message{color:var(--cqc-err);font-size:.9em;max-width:72ch;overflow-wrap:anywhere}"
-    # Settings, closed by default.
-    ".cqc-tree .cqc-settings{font-size:.85em;color:var(--cqc-muted)}"
-    ".cqc-tree .cqc-settings>summary{cursor:pointer;width:max-content}"
-    ".cqc-tree .cqc-settings dl{display:grid;grid-template-columns:max-content 1fr;gap:.1em 1em;margin:.3em 0 .2em .9em}"
-    ".cqc-tree .cqc-settings dt{margin:0}"
-    ".cqc-tree .cqc-settings dd{margin:0;overflow-wrap:anywhere;font-family:ui-monospace,Menlo,Consolas,monospace}"
-    ".cqc-tree .cqc-metadata{margin-bottom:1.3em}"
-    # Compact table for the children of a Harp device or a folder of cameras.
-    ".cqc-tree .cqc-table{border-collapse:collapse;width:100%;font-size:.9em;margin:.3em 0 .6em;display:table}"
-    ".cqc-tree .cqc-table th{text-align:left;font-weight:600;color:var(--cqc-muted);padding:.3em .8em .3em 0;"
-    "border-bottom:1px solid var(--cqc-rule);background:none;min-width:0}"
-    ".cqc-tree .cqc-table td{padding:.3em .8em .3em 0;border-top:1px solid var(--cqc-rule);vertical-align:top}"
-    ".cqc-tree .cqc-table td:first-child,.cqc-tree .cqc-table td code{white-space:nowrap;overflow-wrap:normal}"
-    ".cqc-tree .cqc-table td .cqc-tag{margin-left:.4em}"
-    ".cqc-tree .cqc-table .cqc-message{display:block}"
+    ".cqc-tree .cqc-message{display:block;color:var(--cqc-err);font-size:.9em;overflow-wrap:anywhere}"
 )
 
 _Segment = tuple[str, str]
@@ -401,28 +377,30 @@ def _esc(text: Any) -> str:
     return html.escape(str(text))
 
 
-def _join_path(folder: str, path: str | None) -> str:
-    """Join a node's own path onto its parent's folder, relative to the dataset root.
+def _folder(folder: str, path: str | None) -> str:
+    """Join a collection's own path onto its parent's folder, as a folder.
 
     Args:
-        folder: The parent's folder (``""`` at the root, else ending in ``/``).
-        path: The node's own declared path, or None when it has none.
+        folder: The parent's folder from the dataset root (``""`` at the root, else ending in ``/``).
+        path: The collection's own declared path, or None when it has none.
 
     Returns:
-        The node's path from the dataset root.
+        The collection's folder from the dataset root, ending in ``/`` unless it is the root.
     """
-    return folder if path is None else folder + path
+    joined = folder if path is None else folder + path
+    return joined if not joined or joined.endswith("/") else joined + "/"
 
 
 def _access(parent: str, description: dict[str, Any]) -> str:
-    """Return the Python expression that reaches a node from the dataset.
+    """Return the Python expression that reaches a node from its parent.
 
     Args:
-        parent: The expression that reaches the parent (``ds`` at the root).
+        parent: The expression that reaches the parent (``ds`` at the root, ``""`` for a relative one).
         description: The node's description.
 
     Returns:
-        ``ds.behavior.harp_behavior``, or ``ds.x["Name"]`` for a child without an attribute.
+        ``ds.behavior.harp_behavior`` (or ``.harp_behavior`` when relative), or ``["Name"]`` for a
+        child without an attribute.
     """
     attribute = description.get("attribute")
     if attribute:
@@ -430,43 +408,16 @@ def _access(parent: str, description: dict[str, Any]) -> str:
     return f'{parent}["{description["name"]}"]'
 
 
-def _loads_as(description: dict[str, Any]) -> str:
-    """Describe in plain words what a node is and what it loads as.
+def _is_section(description: dict[str, Any]) -> bool:
+    """Whether a node gets its own section (it has children) rather than a table row.
 
     Args:
         description: The node's description.
 
     Returns:
-        For example ``Csv, loads as DataFrame``, ``Harp device, 41 registers`` or
-        ``One Camera per match of *``.
+        True for collections, and for dynamic collections once their children are loaded.
     """
-    reader = _short_name(description["type"])
-    settings = description["settings"] or {}
-    details = [_detail_note(k, v) for k, v in (description["details"] or {}).items()]
-    if description["kind"] == "dynamic":
-        factory = settings.get("factory")
-        include = settings.get("include")
-        if isinstance(factory, str):
-            matches = ", ".join(include) if isinstance(include, list) and include else "*"
-            made = _short_name(factory)
-            text = f"One {made if made[:1].isupper() else 'stream'} per match of {matches}"
-        elif reader == "HarpDevice":
-            text = "Harp device"
-        else:
-            text = reader
-    else:
-        data_type = description["data_type"]
-        model = settings.get("model")
-        # What the stream loads as: its data type; the model only when there is no concrete data type
-        # (SoftwareEvents has a per-record model but loads a DataFrame).
-        loads = _short_name(data_type) if data_type else _short_name(model) if isinstance(model, str) else None
-        if loads is None or loads == reader:
-            text = reader
-        elif reader == "MetadataFile":
-            text = f"Loads as {loads}"
-        else:
-            text = f"{reader}, loads as {loads}"
-    return ", ".join([text, *details])
+    return description["children"] is not None and description["kind"] != "stream"
 
 
 def _problems(description: dict[str, Any]) -> tuple[int, int]:
@@ -489,11 +440,11 @@ def _problems(description: dict[str, Any]) -> tuple[int, int]:
 
 
 def _tags(description: dict[str, Any], inherited: bool = False) -> str:
-    """Return the short tags shown after a name: status, optional, aliases.
+    """Return the short tags of a node: state, optional, aliases.
 
     Args:
         description: The node's description.
-        inherited: Whether an ancestor already shows ``optional, all contents`` (then a plain
+        inherited: Whether an ancestor is optional with all its contents (then a plain
             ``optional`` is left out).
 
     Returns:
@@ -512,7 +463,7 @@ def _tags(description: dict[str, Any], inherited: bool = False) -> str:
         if state.get("fallback_used"):
             tags.append('<span class="cqc-tag cqc-absent">fallback path</span>')
     if description.get("optional_children"):
-        tags.append('<span class="cqc-tag">optional, all contents</span>')
+        tags.append('<span class="cqc-tag">optional, contents too</span>')
     elif description["optional"] and not inherited:
         tags.append('<span class="cqc-tag">optional</span>')
     for alias in description["aliases"] or []:
@@ -521,73 +472,60 @@ def _tags(description: dict[str, Any], inherited: bool = False) -> str:
     return "".join(tags)
 
 
-def _own_path(description: dict[str, Any], folder: str) -> str:
-    """Return a node's path from the dataset root.
+def _file(description: dict[str, Any]) -> str:
+    """Return a node's file or folder name, relative to its parent's folder.
 
-    A stream without a declared path (a Harp register) is shown at the file it resolved to,
-    placed in its parent's folder.
-
-    Args:
-        description: The node's description.
-        folder: The parent's folder from the dataset root.
-
-    Returns:
-        The path.
-    """
-    state = description["state"]
-    if description["path"] is None and description["kind"] == "stream" and state and state["resolved_path"]:
-        name = state["resolved_path"].replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-        if not folder.rstrip("/").endswith(name):
-            return folder + name
-    return _join_path(folder, description["path"])
-
-
-def _file_html(description: dict[str, Any], folder: str) -> str:
-    """Return the path cell of a node: its path from the dataset root and any fallbacks.
+    A Harp register has no declared path and is shown at the file it resolved to; a dynamic
+    collection without a path is shown by its include patterns.
 
     Args:
         description: The node's description.
-        folder: The parent's folder from the dataset root.
 
     Returns:
-        The HTML of the path cell.
+        The name, ending in ``/`` for a folder (empty when there is nothing to show).
     """
     settings = description["settings"] or {}
-    if description["path"] is None and description["kind"] == "dynamic" and settings.get("include"):
-        shown = folder + ", ".join(settings["include"])
-    else:
-        shown = _own_path(description, folder)
-        if description["kind"] != "stream" and shown and not shown.endswith("/"):
-            shown += "/"
-    parts = [f'<code class="cqc-file">{_esc(shown or "./")}</code>']
-    fallbacks = (description["path_candidates"] or [])[1:]
-    if fallbacks:
-        names = ", ".join(_esc(c) for c in fallbacks)
-        parts.append(f'<span class="cqc-else">else {names}</span>')
-    return "".join(parts)
-
-
-def _extra_html(description: dict[str, Any]) -> str:
-    """Return what sits under a row or group heading: description, error, settings.
-
-    Args:
-        description: The node's description.
-
-    Returns:
-        The HTML (possibly empty).
-    """
-    parts: list[str] = []
-    if description["description"]:
-        parts.append(f'<p class="cqc-desc">{_esc(description["description"])}</p>')
+    path = description["path"]
     state = description["state"]
-    if state is not None and state["error"]:
-        error = state["error"]
-        parts.append(f'<p class="cqc-message">{_esc(error["type"])}: {_esc(error["message"])}</p>')
-    return "".join(parts)
+    if path is None and description["kind"] == "dynamic" and settings.get("include"):
+        return ", ".join(settings["include"])
+    if path is None and description["kind"] == "stream" and state and state["resolved_path"]:
+        return state["resolved_path"].replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    if path is None:
+        return ""
+    return path + "/" if description["kind"] != "stream" and not path.endswith("/") else path
 
 
-def _settings_html(description: dict[str, Any]) -> str:
-    """Return a closed ``Settings`` toggle listing a node's settings (empty when it has none).
+def _reader(description: dict[str, Any]) -> str:
+    """Return the reader cell of a row: what reads the file and what it loads as.
+
+    Args:
+        description: The node's description.
+
+    Returns:
+        The HTML, for example ``Csv`` with a muted ``loads as DataFrame`` line.
+    """
+    reader = _short_name(description["type"])
+    settings = description["settings"] or {}
+    if description["kind"] == "dynamic":
+        factory = settings.get("factory")
+        if reader == "HarpDevice":
+            return "Harp device"
+        if isinstance(factory, str):
+            made = _short_name(factory)
+            made = made if made[:1].isupper() else "stream"
+            return f'{_esc(reader)}<span class="cqc-line">one {_esc(made)} per match</span>'
+        return _esc(reader)
+    data_type = description["data_type"]
+    model = settings.get("model")
+    loads = _short_name(data_type) if data_type else _short_name(model) if isinstance(model, str) else None
+    if loads is None or loads == reader:
+        return _esc(reader)
+    return f'{_esc(reader)}<span class="cqc-line">loads as {_esc(loads)}</span>'
+
+
+def _message(description: dict[str, Any]) -> str:
+    """Return a node's load error, when its state carries one.
 
     Args:
         description: The node's description.
@@ -595,156 +533,128 @@ def _settings_html(description: dict[str, Any]) -> str:
     Returns:
         The HTML (possibly empty).
     """
-    settings = {k: v for k, v in (description["settings"] or {}).items() if k not in ("factory", "include")}
-    if not settings:
+    state = description["state"]
+    if state is None or not state["error"]:
         return ""
-    rows = "".join(f"<dt>{_esc(k)}</dt><dd>{_esc(_value_text(v))}</dd>" for k, v in settings.items())
-    return f'<details class="cqc-settings"><summary>Settings</summary><dl>{rows}</dl></details>'
+    error = state["error"]
+    return f'<span class="cqc-message">{_esc(error["type"])}: {_esc(error["message"])}</span>'
 
 
-def _row_html(description: dict[str, Any], folder: str, parent: str, inherited: bool = False) -> str:
-    """Render a stream (or a dynamic collection without loaded children) as one row.
+def _table(rows: list[dict[str, Any]], inherited: bool) -> str:
+    """Render the streams of one collection as a table.
 
     Args:
-        description: The node's description.
-        folder: The parent's folder from the dataset root.
-        parent: The expression that reaches the parent.
-        inherited: Whether an ancestor is optional with all its contents.
+        rows: The descriptions of the streams (and of dynamic collections that are not loaded).
+        inherited: Whether the collection is optional with all its contents.
 
     Returns:
-        The HTML of the row.
+        The HTML table, wrapped so it scrolls sideways on a narrow page.
     """
-    access = _access(parent, description)
+    # One column per detail (``address`` for Harp registers), in first-seen order.
+    keys = list(dict.fromkeys(key for row in rows for key in (row["details"] or {})))
+    body = []
+    for row in rows:
+        file = _file(row)
+        fallbacks = (row["path_candidates"] or [])[1:]
+        others = "".join(f'<span class="cqc-line">or <code>{_esc(c)}</code></span>' for c in fallbacks)
+        settings = {k: v for k, v in (row["settings"] or {}).items() if k not in ("factory", "include", "exclude")}
+        hint = "; ".join(f"{k}: {_value_text(v)}" for k, v in settings.items())
+        tags = _tags(row, inherited)
+        body.append(
+            f'<tr><td><code class="cqc-access">{_esc(_access("", row))}</code>'
+            + (f"<br>{tags}" if tags else "")
+            + f"</td><td><code>{_esc(file)}</code>{others}</td>"
+            + f'<td title="{_esc(hint)}">{_reader(row)}</td>'
+            + "".join(f"<td>{_esc(_value_text((row['details'] or {}).get(key)))}</td>" for key in keys)
+            + f'<td class="cqc-desc">{_esc(row["description"] or "")}{_message(row)}</td></tr>'
+        )
+    titles = "".join(f"<th>{_esc(key.replace('_', ' ').capitalize())}</th>" for key in keys)
+    head = f"<tr><th>Attribute</th><th>File</th><th>Reader</th>{titles}<th>Description</th></tr>"
+    cols = (
+        '<colgroup><col class="cqc-c-attr"><col class="cqc-c-file"><col class="cqc-c-reader">'
+        + "<col>" * len(keys)
+        + "<col></colgroup>"
+    )
     return (
-        '<div class="cqc-row">'
-        f'<div class="cqc-id"><span class="cqc-name">{_esc(description["name"])}</span>{_tags(description, inherited)}'
-        f'<code class="cqc-access">{_esc(access)}</code></div>'
-        f'<div class="cqc-where">{_file_html(description, folder)}'
-        f'<span class="cqc-what">{_esc(_loads_as(description))}</span>{_settings_html(description)}</div>'
-        f"{_extra_html(description)}</div>"
+        f'<div class="cqc-scroll"><table class="cqc-table">{cols}<thead>{head}</thead>'
+        f"<tbody>{''.join(body)}</tbody></table></div>"
     )
 
 
-def _table_html(children: list[dict[str, Any]], folder: str, inherited: bool) -> str:
-    """Render the leaf children of a dynamic collection (Harp registers, cameras) as a compact table.
+def _section(
+    description: dict[str, Any], title: str, access: str, folder: str, inherited: bool, *, extra: str = ""
+) -> str:
+    """Render one collection: a heading line, its description and a table of its streams.
 
     Args:
-        children: The child descriptions (none of them with children of their own).
+        description: The collection's description.
+        title: The heading text.
+        access: The expression that reaches the collection.
         folder: The collection's folder from the dataset root.
-        inherited: Whether an ancestor is optional with all its contents.
+        inherited: Whether the collection is optional with all its contents (from an ancestor).
+        extra: More HTML for the heading line (for example a counted note).
 
     Returns:
-        The HTML table.
-    """
-    # One column per detail (``address`` for Harp registers), in first-seen order.
-    keys = list(dict.fromkeys(key for child in children for key in (child["details"] or {})))
-    rows = []
-    for child in children:
-        attribute = child.get("attribute")
-        access = f".{attribute}" if attribute else f'["{child["name"]}"]'
-        path = _own_path(child, folder)
-        file = path[len(folder) :] if path.startswith(folder) else path
-        note = _esc(child["description"] or "")
-        state = child["state"]
-        if state is not None and state["error"]:
-            error = state["error"]
-            note += f'<span class="cqc-message">{_esc(error["type"])}: {_esc(error["message"])}</span>'
-        rows.append(
-            f'<tr><td><span class="cqc-name">{_esc(child["name"])}</span>{_tags(child, inherited)}</td>'
-            f'<td><code class="cqc-access">{_esc(access)}</code></td><td><code>{_esc(file)}</code></td>'
-            + "".join(f"<td>{_esc(_value_text((child['details'] or {}).get(key)))}</td>" for key in keys)
-            + f"<td>{note}</td></tr>"
-        )
-    titles = "".join(f"<th>{_esc(key.replace('_', ' ').capitalize())}</th>" for key in keys)
-    head = f"<tr><th>Name</th><th>Attribute</th><th>File</th>{titles}<th>Description</th></tr>"
-    return f'<table class="cqc-table"><thead>{head}</thead><tbody>{"".join(rows)}</tbody></table>'
-
-
-def _children_html(description: dict[str, Any], folder: str, access: str, inherited: bool) -> str:
-    """Render the children of a node: a table for a dynamic collection's leaves, else rows and groups.
-
-    Args:
-        description: The parent's description.
-        folder: The parent's own folder from the dataset root.
-        access: The expression that reaches the parent.
-        inherited: Whether an ancestor is optional with all its contents.
-
-    Returns:
-        The HTML of the children.
+        The HTML of the section (its sub-collections are rendered separately).
     """
     children = description["children"] or []
-    inside = inherited or bool(description.get("optional_children"))
-    if description["kind"] != "dynamic":
-        return "".join(_node_html(child, folder, access, inside) for child in children)
-    leaves = [c for c in children if c["children"] is None or c["kind"] == "stream"]
-    groups = [c for c in children if c["children"] is not None and c["kind"] != "stream"]
-    table = _table_html(leaves, folder, inside) if leaves else ""
-    return table + "".join(_group_html(c, folder, access, inside) for c in groups)
-
-
-def _group_html(description: dict[str, Any], folder: str, parent: str, inherited: bool = False) -> str:
-    """Render a collection (or a loaded dynamic collection) as a collapsible group.
-
-    Collections start open; loaded dynamic collections (Harp registers, camera folders) start
-    closed, since they can hold many children, and list their leaf children as a table.
-
-    Args:
-        description: The node's description.
-        folder: The parent's folder from the dataset root.
-        parent: The expression that reaches the parent.
-        inherited: Whether an ancestor is optional with all its contents.
-
-    Returns:
-        The HTML of the group and its children.
-    """
-    access = _access(parent, description)
-    own = _join_path(folder, description["path"])
-    inner_folder = own if not own or own.endswith("/") else own + "/"
+    rows = [c for c in children if not _is_section(c)]
     errors, absent = _problems(description)
     counts = []
     if errors:
-        counts.append(f'<span class="cqc-count cqc-error">{errors} {"error" if errors == 1 else "errors"}</span>')
+        counts.append(f'<span class="cqc-tag cqc-error">{errors} {"error" if errors == 1 else "errors"}</span>')
     if absent:
-        counts.append(f'<span class="cqc-count">{absent} absent</span>')
-    children = description["children"] or []
-    count = f'<span class="cqc-count">{len(children)} {"item" if len(children) == 1 else "items"}</span>'
-    is_open = " open" if description["kind"] == "collection" else ""
-    body = _children_html(description, inner_folder, access, inherited)
-    return (
-        f'<details class="cqc-group"{is_open}><summary>'
-        f'<span class="cqc-gname">{_esc(description["name"])}</span>{_tags(description, inherited)}'
-        f'<code class="cqc-access">{_esc(access)}</code>'
-        f'<span class="cqc-gwhere">{_file_html(description, folder)}{count}{"".join(counts)}</span>'
-        f'</summary>{_extra_html(description)}{_settings_html(description)}<div class="cqc-body">{body}</div></details>'
+        counts.append(f'<span class="cqc-tag cqc-absent">{absent} absent</span>')
+    where = f'<code class="cqc-folder cqc-muted">{_esc(folder or "./")}</code>'
+    heading = (
+        f'<div class="cqc-shead"><span class="cqc-sname">{_esc(title)}</span>'
+        f'<code class="cqc-access">{_esc(access)}</code>{_tags(description, inherited)}{"".join(counts)}'
+        f"{extra}{where}</div>"
     )
+    text = f"<p>{_esc(description['description'])}</p>" if description["description"] else ""
+    message = f"<p>{_message(description)}</p>" if _message(description) else ""
+    inside = inherited or bool(description.get("optional_children"))
+    table = _table(rows, inside) if rows else ""
+    return f'<section class="cqc-section">{heading}{text}{message}{table}</section>'
 
 
-def _node_html(description: dict[str, Any], folder: str, parent: str, inherited: bool = False) -> str:
-    """Render a node as a group (when it has children) or a row.
+def _sections(
+    description: dict[str, Any], access: str, folder: str, inherited: bool, *, title: str | None = None
+) -> str:
+    """Render a collection's section followed by the sections of its sub-collections, depth first.
 
     Args:
-        description: The node's description.
-        folder: The parent's folder from the dataset root.
-        parent: The expression that reaches the parent.
+        description: The collection's description.
+        access: The expression that reaches the collection.
+        folder: The collection's folder from the dataset root.
         inherited: Whether an ancestor is optional with all its contents.
+        title: The heading text; the collection's name when None.
 
     Returns:
-        The HTML of the node.
+        The HTML of the sections.
     """
-    if description["children"] is not None and description["kind"] != "stream":
-        return _group_html(description, folder, parent, inherited)
-    return _row_html(description, folder, parent, inherited)
+    inside = inherited or bool(description.get("optional_children"))
+    children = description["children"] or []
+    rows = [c for c in children if not _is_section(c)]
+    parts = []
+    if rows or title is None:
+        parts.append(_section(description, title or description["name"], access, folder, inherited))
+    for child in children:
+        if _is_section(child):
+            parts.append(_sections(child, _access(access, child), _folder(folder, child["path"]), inside))
+    return "".join(parts)
 
 
 def to_html(description: dict[str, Any]) -> str:
     """Render a description as a self-contained HTML fragment for docs pages and Jupyter.
 
-    The page reads as a reference: one row per stream with its name, the Python expression
-    that reaches it (``ds.behavior.harp_behavior``), its path from the dataset root and what it
-    loads as, followed by its description. Collections are collapsible groups, metadata files
-    come first, and when the description carries state, errors and absent streams are tagged
-    and counted on every group. Fonts and colors follow the host page; all text is escaped and
-    there is no JavaScript.
+    The page reads as a reference: one section per collection, headed by its name, the Python
+    expression that reaches it (``ds.behavior.software_events``) and its folder, followed by a
+    table of its streams (attribute, file, reader, description). Metadata files come first. When
+    the description carries state (a loaded dataset), streams are tagged ``error`` or ``absent``
+    and each section counts them; without state, everything shown comes from the contract
+    classes alone. Fonts and colors follow the host page; all text is escaped and there is no
+    JavaScript.
 
     Args:
         description: The output of ``describe()`` / ``describe_contract``.
@@ -752,21 +662,33 @@ def to_html(description: dict[str, Any]) -> str:
     Returns:
         The HTML fragment: one ``<div class="cqc-tree">`` with a scoped ``<style>`` block.
     """
-    title = f'<div class="cqc-title">{_esc(description["name"])}</div>'
     facts = []
     if description.get("version") is not None:
         facts.append(f"Contract version {_esc(description['version'])}")
-    if description.get("best_effort"):
-        facts.append(f'<span class="cqc-absent">Loaded as best effort: {_esc(description["best_effort"])}</span>')
-    errors, absent = _problems(description)
     if description["state"] is not None:
+        errors, absent = _problems(description)
         facts.append(f"{errors} {'error' if errors == 1 else 'errors'}, {absent} absent")
     sub = f'<div class="cqc-sub">{"; ".join(facts)}</div>' if facts else ""
-    desc = f'<p class="cqc-desc">{_esc(description["description"])}</p>' if description["description"] else ""
-    head = f'<div class="cqc-head">{title}{sub}{desc}</div>'
+    best_effort = description.get("best_effort")
+    caveat = f'<p class="cqc-absent">Loaded as best effort: {_esc(best_effort)}</p>' if best_effort else ""
+    text = f"<p>{_esc(description['description'])}</p>" if description["description"] else ""
+    guide = (
+        '<p class="cqc-muted">Paths are relative to the dataset folder. '
+        '<code class="cqc-access">ds</code> is the opened dataset.</p>'
+    )
+    head = (
+        f'<div class="cqc-head"><div class="cqc-title">{_esc(description["name"])}</div>'
+        f"{sub}{caveat}{text}{guide}</div>"
+    )
     metadata = description.get("metadata")
-    block = "" if metadata is None else f'<div class="cqc-metadata">{_group_html(metadata, "", "ds")}</div>'
-    root_folder = _join_path("", description["path"])
-    root_folder = root_folder if not root_folder or root_folder.endswith("/") else root_folder + "/"
-    body = _children_html(description, root_folder, "ds", False)
+    block = (
+        ""
+        if metadata is None
+        else _sections(metadata, "ds.metadata", _folder("", metadata["path"]), False, title="Metadata")
+    )
+    root = _folder("", description["path"])
+    if description["kind"] == "dynamic" and description["children"] is None:
+        body = _section({**description, "children": [description], "description": None}, "Top level", "ds", root, False)
+    else:
+        body = _sections({**description, "description": None}, "ds", root, False, title="Top level")
     return f'<div class="cqc-tree"><style>{_CSS}</style>{head}{block}{body}</div>'

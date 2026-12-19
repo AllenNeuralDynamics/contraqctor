@@ -47,7 +47,7 @@ def test_html_is_escaped_fragment(tmp_path):
 
     html_out = to_html(C(tmp_path).describe())
     assert html_out.startswith('<div class="cqc-tree">') and "<script>" not in html_out
-    assert "&lt;b&gt;x&lt;/b&gt;" in html_out and "<details" in html_out
+    assert "&lt;b&gt;x&lt;/b&gt;" in html_out and '<table class="cqc-table">' in html_out
     assert C(tmp_path)._repr_html_() == html_out
 
 
@@ -185,15 +185,24 @@ def test_html_structure(tmp_path):
     ds = Root(tmp_path).load_all()
     html_out = to_html(ds.describe())
     assert html_out.count("<style>") == 1 and html_out.endswith("</div>")
-    assert html_out.count('<details class="cqc-group" open>') == 1  # the inner collection, open by default
-    assert html_out.count("<details") == html_out.count("</details>")
+    # One section per collection that holds streams: the top level and the inner collection.
+    assert html_out.count('<section class="cqc-section">') == 2 and "<details" not in html_out
     assert "http" not in html_out and "<script" not in html_out and "<link" not in html_out
-    # Each stream shows how to reach it and where it lives, from the dataset root.
-    assert "ds.inner.a" in html_out and "inner/a.txt" in html_out and "ds.top" in html_out
+    # A section names its Python expression and folder; its rows the attribute and file inside it.
+    assert 'class="cqc-access">ds.inner<' in html_out and ">inner/<" in html_out
+    assert 'class="cqc-access">.a<' in html_out and "<code>a.txt</code>" in html_out
+    assert 'class="cqc-access">.top<' in html_out
     assert "Contract version 1.2.3" in html_out
     # State: the optional stream that is missing is tagged and counted; aliases are listed.
     assert 'cqc-absent">absent</span>' in html_out and "1 absent" in html_out
     assert "deprecated name: old_top" in html_out and "also: also_top" in html_out
+
+
+def test_html_of_a_contract_class_shows_no_state():
+    # What a docs build renders: the contract class, with no dataset on disk.
+    html_out = to_html(describe_contract(Root))
+    assert ">absent<" not in html_out and ">error<" not in html_out and ">not loaded<" not in html_out
+    assert 'class="cqc-access">.a<' in html_out
 
 
 def test_html_dynamic_children_are_a_table(folder):  # noqa: F811  # fixture
