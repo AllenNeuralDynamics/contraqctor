@@ -185,8 +185,19 @@ def test_html_structure(tmp_path):
     ds = Root(tmp_path).load_all()
     html_out = to_html(ds.describe())
     assert html_out.count("<style>") == 1 and html_out.endswith("</div>")
-    assert html_out.count('<details class="cqc-node" open>') == 2  # collections (Root, inner) open by default
-    assert html_out.count("<details") == html_out.count("</details>") == 6
-    assert "<dt>settings</dt>" in html_out and "<dt>state</dt>" in html_out
+    assert html_out.count('<details class="cqc-group" open>') == 1  # the inner collection, open by default
+    assert html_out.count("<details") == html_out.count("</details>")
     assert "http" not in html_out and "<script" not in html_out and "<link" not in html_out
-    assert "maybe_top" in html_out and "○" in html_out
+    # Each stream shows how to reach it and where it lives, from the dataset root.
+    assert "ds.inner.a" in html_out and "inner/a.txt" in html_out and "ds.top" in html_out
+    assert "Contract version 1.2.3" in html_out
+    # State: the optional stream that is missing is tagged and counted; aliases are listed.
+    assert 'cqc-absent">absent</span>' in html_out and "1 absent" in html_out
+    assert "deprecated name: old_top" in html_out and "also: also_top" in html_out
+
+
+def test_html_dynamic_children_are_a_table(folder):  # noqa: F811  # fixture
+    m = MapFromPaths(folder / "things", factory=PathEcho, include=["*.txt"]).load()
+    html_out = to_html(m.describe())
+    assert '<table class="cqc-table">' in html_out and "<th>Attribute</th>" in html_out
+    assert 'class="cqc-access">.a<' in html_out and "<code>a.txt</code>" in html_out

@@ -68,7 +68,11 @@ def describe_contract(
     split = metadata[0] if len(metadata) == 1 else None
     description: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
-        "metadata": None if split is None else _describe_node(split, check_presence=check_presence, sizes=sizes),
+        "metadata": None
+        if split is None
+        else _describe_node(
+            split, check_presence=check_presence, sizes=sizes, attribute=_child_attributes(target).get(id(split))
+        ),
     }
     description.update(_describe_node(target, check_presence=check_presence, sizes=sizes, exclude=split))
     return description
@@ -187,6 +191,25 @@ def _children(node: DataStream[Any]) -> list[DataStream[Any]] | None:
     return None
 
 
+def _child_attributes(node: DataStream[Any]) -> dict[int, str]:
+    """Return the attribute name of each child of a node, keyed by ``id(child)``.
+
+    Declared children are reached by the attribute they are declared under; children of a dynamic
+    collection by the snake_case form of their name, when that form is a usable attribute.
+
+    Args:
+        node: The parent stream.
+
+    Returns:
+        ``id(child)`` mapped to its attribute name; children reachable only by ``[name]`` are left out.
+    """
+    if isinstance(node, Collection):
+        return {id(child): attr for attr, child in node._children.items()}
+    if isinstance(node, DynamicCollection) and node.has_data:
+        return {id(child): attr for attr, child in node._attr_index.items()}
+    return {}
+
+
 def _status(node: DataStream[Any]) -> str:
     """Return the load status of a node, without loading.
 
@@ -270,7 +293,12 @@ def _state(node: DataStream[Any], *, sizes: bool) -> dict[str, Any]:
 
 
 def _describe_node(
-    node: DataStream[Any], *, check_presence: bool, sizes: bool, exclude: DataStream[Any] | None = None
+    node: DataStream[Any],
+    *,
+    check_presence: bool,
+    sizes: bool,
+    exclude: DataStream[Any] | None = None,
+    attribute: str | None = None,
 ) -> dict[str, Any]:
     """Describe one node and its children.
 
@@ -279,6 +307,8 @@ def _describe_node(
         check_presence: Whether to include ``state``.
         sizes: Whether to include file sizes in ``state``.
         exclude: A child left out of ``children`` (the metadata described separately).
+        attribute: The attribute the parent exposes this node under (None for the root, or a
+            child reachable only by ``[name]``).
 
     Returns:
         The node's description (without ``schema_version``).
@@ -288,8 +318,10 @@ def _describe_node(
     children = _children(node)
     if children is not None and exclude is not None:
         children = [child for child in children if child is not exclude]
+    attributes = _child_attributes(node)
     description: dict[str, Any] = {
         "name": node.name,
+        "attribute": attribute,
         "type": _qualified_name(type(node)),
         "kind": _kind(node),
         "data_type": None if data_type is None else _qualified_name(data_type),
@@ -304,7 +336,10 @@ def _describe_node(
         "state": _state(node, sizes=sizes) if check_presence else None,
         "children": None
         if children is None
-        else [_describe_node(child, check_presence=check_presence, sizes=sizes) for child in children],
+        else [
+            _describe_node(child, check_presence=check_presence, sizes=sizes, attribute=attributes.get(id(child)))
+            for child in children
+        ],
     }
     if isinstance(node, Dataset):
         description["version"] = node.version
