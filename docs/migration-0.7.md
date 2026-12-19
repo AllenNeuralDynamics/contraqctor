@@ -8,6 +8,8 @@ and the type checker knows what every attribute is. There are no compatibility s
 Before, a contract was built by calling constructors with `reader_params`:
 
 ```python
+from pathlib import Path
+
 from contraqctor.contract import Dataset, DataStreamCollection
 from contraqctor.contract.csv import Csv
 from contraqctor.contract.harp import HarpDevice

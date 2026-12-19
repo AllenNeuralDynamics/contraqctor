@@ -61,6 +61,8 @@ def find_modules(base_dir, module_name):
     for item in dir_path.iterdir():
         if item.is_file() and item.suffix == ".py" and not item.name.startswith("_"):
             modules.append((item.stem, f"{module_name}.{item.stem}"))
+        elif item.is_dir() and (item / "__init__.py").exists() and not item.name.startswith("_"):
+            modules.append((item.name, f"{module_name}.{item.name}"))
 
     modules.sort(key=lambda x: x[0])
 
