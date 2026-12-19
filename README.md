@@ -37,48 +37,49 @@ The library provides two main functionalities: data contracts for standardized d
 Data contracts provide a standard way to access and load data from various sources. Here's a simple example:
 
 ```python
-from pathlib import Path
-from contraqctor.contract import Dataset, DataStreamCollection
+from contraqctor.contract import Collection, Dataset, optional
 from contraqctor.contract.csv import Csv
 from contraqctor.contract.text import Text
 
-# Define the dataset structure
-dataset_root = Path("path/to/dataset")
-my_dataset = Dataset(
-    name="my_dataset",
-    version="1.0.0",
-    description="Example dataset",
-    data_streams=[
-        DataStreamCollection(
-            name="Behavior",
-            description="Behavior data",
-            data_streams=[
-                Csv(
-                    "Position",
-                    description="Animal position data",
-                    reader_params=Csv.make_params(
-                        path=dataset_root / "behavior/position.csv",
-                    ),
-                ),
-                Text(
-                    name="Log",
-                    description="Session log file",
-                    reader_params=Text.make_params(
-                        path=dataset_root / "behavior/session.log",
-                    ),
-                ),
-            ],
-        ),
-    ],
-)
 
-# Load a specific stream
-position_data = my_dataset["Behavior"]["Position"].load().data
+class Behavior(Collection):
+    """Behavior data."""
+
+    position = Csv("position.csv", description="Animal position data", index="timestamp")
+    log = Text("session.log", description="Session log file")
+    notes = optional(Text("notes.txt"))  # may be missing; never None
+
+
+class MyDataset(Dataset):
+    """Example dataset."""
+
+    version = "1.0.0"
+    behavior = Behavior("behavior")
+
+
+my_dataset = MyDataset("path/to/dataset")
+
+# Typed access: `position` is a Csv, `.data` is a pandas DataFrame
+position_data = my_dataset.behavior.position.data
 print(f"Position data shape: {position_data.shape}")
+
+# Untyped lookup by name still works
+my_dataset["behavior"]["position"].load()
+
+# Optional streams are never None: ask whether they exist
+if my_dataset.behavior.notes.exists():
+    print(my_dataset.behavior.notes.data)
 
 # Load all streams and handle errors
 my_dataset.load_all()
+errors = my_dataset.collect_errors()
+
+# Show the contract as a tree
+from contraqctor.contract import print_contract
+print_contract(my_dataset)
 ```
+
+Coming from an earlier version? See the [migration guide](https://github.com/AllenNeuralDynamics/contraqctor/blob/main/docs/migration-0.7.md).
 
 ### Quality Control of Primary Data
 
@@ -88,7 +89,7 @@ The QC module helps validate your data to ensure it meets specific requirements:
 import contraqctor.qc as qc
 
 # Using the dataset created above
-data_stream = my_dataset["Behavior"]["Position"]
+data_stream = my_dataset.behavior.position
 
 # Create and run test suites
 runner = qc.Runner()
@@ -115,7 +116,7 @@ runner.add_suite(MyCustomTestSuite(data_stream))
 results = runner.run_all_with_progress()
 ```
 
-For more detailed examples, please check the [Examples](examples) folder.
+For more detailed examples, please check the [Examples](https://github.com/AllenNeuralDynamics/contraqctor/tree/main/examples) folder.
 
 ---
 
