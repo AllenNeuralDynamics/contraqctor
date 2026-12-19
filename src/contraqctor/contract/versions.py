@@ -236,8 +236,10 @@ def _check_overlaps(ranges: "tuple[VersionRange[Any], ...]") -> None:
 def _task_file_candidates(datasets: list[type[Dataset]], root: StreamPath) -> list[tuple[StreamPath, str]]:
     """The task file locations the metadata of some dataset classes declare, under ``root``.
 
-    The primary path of every class comes first, then every first fallback, and so on; each
-    location is listed once, in order of first appearance. Classes without metadata add nothing.
+    The primary path of every class comes first, then every first fallback, and so on; within
+    one rank the locations are sorted by path, so the order of ``datasets`` does not matter.
+    Each location is listed once, at its first (lowest) rank. Classes without metadata add
+    nothing.
 
     Args:
         datasets: The dataset classes.
@@ -263,8 +265,8 @@ def _task_file_candidates(datasets: list[type[Dataset]], root: StreamPath) -> li
     ordered: list[tuple[StreamPath, str]] = []
     seen: set[str] = set()
     for rank in itertools.zip_longest(*per_class):
-        for item in rank:
-            if item is not None and str(item[0]) not in seen:
+        for item in sorted((item for item in rank if item is not None), key=lambda item: str(item[0])):
+            if str(item[0]) not in seen:
                 seen.add(str(item[0]))
                 ordered.append(item)
     return ordered
@@ -307,9 +309,10 @@ class ContractVersions(Generic[TDataset]):
 
     The version of a session is read by ``version_from``. The default reads the task file
     declared by the metadata of the registered classes (and ``default``): every class's primary
-    location first, then their fallbacks, each location once; the first file found that has a
-    ``version`` (else ``schema_version``) gives it. The session file is not used. The order of
-    the ranges only matters if two of those files exist and carry different versions.
+    location first, then their fallbacks, sorted by path within each rank and each location
+    once; the first file found that has a ``version`` (else ``schema_version``) gives it, so the
+    order of the ranges does not matter. When the files found carry different versions, a
+    warning names them and the one used. The session file is not used.
 
     When no version can be found, ``open`` uses ``default`` if one was given, else the latest
     contract (``latest``: the range with the highest lower bound), and logs a warning naming
@@ -457,11 +460,23 @@ class ContractVersions(Generic[TDataset]):
         for dataset in [version_range.dataset for version_range in self._ranges] + [self.default]:
             if dataset is not None and dataset not in datasets:
                 datasets.append(dataset)
+        found: list[tuple[StreamPath, str]] = []
         for candidate, encoding in _task_file_candidates(datasets, path):
             version = _file_version(candidate, encoding)
             if version is not None:
-                return version
-        return None
+                found.append((candidate, version))
+        if not found:
+            return None
+        used, version = found[0]
+        if any(other != version for _, other in found[1:]):
+            logger.warning(
+                "Task files of the dataset at '%s' carry different versions (%s); using '%s' from '%s'.",
+                root,
+                ", ".join(f"'{file}': '{other}'" for file, other in found),
+                version,
+                used,
+            )
+        return version
 
     def open(self, root: str | os.PathLike[str], version: str | None = None) -> TDataset:
         """Open the dataset at ``root`` with the class for its version.

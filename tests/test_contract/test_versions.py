@@ -382,3 +382,30 @@ def test_inference_does_not_depend_on_range_order(tmp_path, files):
     forward, backward = ContractVersions(*ranges), ContractVersions(*reversed(ranges))
     assert forward.infer_version(tmp_path) == backward.infer_version(tmp_path) is not None
     assert type(forward.open(tmp_path)) is type(backward.open(tmp_path))
+
+
+def test_disagreeing_task_files_give_the_same_version_in_any_order_and_warn(tmp_path, caplog):
+    class C(Dataset):
+        metadata = JsonMetadata("behavior/Logs", task_path="c.json")
+
+    class D(Dataset):
+        metadata = JsonMetadata("behavior/Logs", task_path="d.json")
+
+    _session(tmp_path, {"c.json": {"version": "1.0.0"}, "d.json": {"version": "2.0.0"}})
+    results = []
+    for ranges in ((VersionRange("<2", C), VersionRange(">=2", D)), (VersionRange(">=2", D), VersionRange("<2", C))):
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="contraqctor.contract"):
+            versions = ContractVersions(*ranges)
+            results.append((versions.infer_version(tmp_path), type(versions.open(tmp_path))))
+        assert "carry different versions" in caplog.text
+        assert "c.json': '1.0.0'" in caplog.text and "d.json': '2.0.0'" in caplog.text
+        assert "using '1.0.0' from" in caplog.text
+    assert results[0] == results[1] == ("1.0.0", C)
+
+
+def test_agreeing_task_files_do_not_warn(tmp_path, caplog):
+    _session(tmp_path, {"tasklogic_output.json": {"version": "1.1.0"}, "tasklogic_input.json": {"version": "1.1.0"}})
+    with caplog.at_level("WARNING", logger="contraqctor.contract"):
+        assert _versions().infer_version(tmp_path) == "1.1.0"
+    assert caplog.records == []
