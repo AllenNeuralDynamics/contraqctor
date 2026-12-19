@@ -211,5 +211,5 @@ def test_html_dynamic_children_are_closed_lines(folder):  # noqa: F811  # fixtur
     m = MapFromPaths(folder / "things", factory=PathEcho, include=["*.txt"]).load()
     html_out = to_html(m.describe())
     # A loaded dynamic collection starts closed; its children are lines that open onto their facts.
-    assert '<details class="cqc-d cqc-group">' in html_out
+    assert '<details class="cqc-d cqc-group">' in html_out and " open>" not in html_out
     assert '<code class="cqc-file">a.txt</code>' in html_out and "<dt>Path</dt><dd><code>a.txt</code>" in html_out
