@@ -181,9 +181,9 @@ def test_renders_show_metadata_before_tree(session_root):
     assert "rig  MetadataFile[MyRig]" in out
     assert to_rich(ds.describe()).metadata is not None
     page = to_html(ds.describe())
-    # Title first, then the metadata section, then the streams.
-    assert page.index("TypedDataset") < page.index(">ds.metadata<") < page.index(">.other<")
-    assert ">.rig<" in page and ">behavior/Logs/<" in page and "rig_output.json" in page
+    # The metadata block comes before the tree.
+    assert page.index('class="cqc-metadata"') < page.index(">TypedDataset<") < page.index(">other<")
+    assert ">ds.metadata.rig<" in page and "<code>behavior/Logs/rig_output.json</code>" in page
 
 
 def test_clone_and_copy_keep_models_and_paths(session_root):
