@@ -31,6 +31,9 @@ def describe_contract(
     ``target`` has exactly one direct metadata child (a ``BaseMetadata``), that child is described under
     ``metadata`` and left out of ``children``; otherwise ``metadata`` is None.
 
+    A ``Dataset`` node also reports ``version`` (its class version) and ``best_effort`` (the
+    message of the best-effort range ``ContractVersions.open`` used for it, else None).
+
     Each node reports ``optional`` (True when the node is optional, by its own tag or inherited
     from an ancestor tagged ``optional(..., include_children=True)``) and ``optional_children``
     (True only on the node that was tagged with ``include_children=True``).
@@ -305,4 +308,5 @@ def _describe_node(
     }
     if isinstance(node, Dataset):
         description["version"] = node.version
+        description["best_effort"] = node.best_effort
     return description

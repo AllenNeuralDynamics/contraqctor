@@ -149,6 +149,8 @@ def _notes(description: dict[str, Any]) -> list[_Segment]:
         One segment per note.
     """
     notes: list[_Segment] = [("note", _detail_note(k, v)) for k, v in (description["details"] or {}).items()]
+    if description.get("best_effort"):
+        notes.append(("fallback", f"best effort: {description['best_effort']}"))
     if description.get("optional_children"):
         notes.append(("note", "optional with children"))
     elif description["optional"]:

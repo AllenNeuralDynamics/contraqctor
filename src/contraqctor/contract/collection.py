@@ -412,6 +412,8 @@ class Dataset(Collection):
 
     ``version`` is a semantic version string, validated when the class is defined. A dataset
     declares at most one metadata child (a ``BaseMetadata``: ``Metadata`` or ``JsonMetadata``).
+    ``best_effort`` is set on an instance that ``ContractVersions.open`` opened through a range
+    registered as best effort.
 
     Examples:
         ```python
@@ -426,6 +428,15 @@ class Dataset(Collection):
     """
 
     version: ClassVar[str] = "0.0.0"
+
+    @property
+    def best_effort(self) -> str | None:
+        """Why this dataset was opened with a best-effort contract, or None.
+
+        Set by ``ContractVersions.open`` when the version fell in a range registered with
+        ``best_effort=``; reported by ``describe()`` next to ``version``.
+        """
+        return self.__dict__.get("_best_effort")
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Validate ``version`` as a semantic version.
