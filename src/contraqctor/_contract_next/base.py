@@ -20,6 +20,9 @@ from typing_extensions import Self, TypeVar, dataclass_transform
 
 from contraqctor._typing import ErrorOnLoad, TData, UnsetData, is_unset
 
+if typing.TYPE_CHECKING:
+    import rich.tree
+
 logger = logging.getLogger("contraqctor.contract")
 
 _SEPARATOR = "::"
@@ -747,6 +750,42 @@ class DataStream(abc.ABC, Generic[TData]):
                 data_type = typing.get_origin(args[0]) or args[0]
                 return data_type if isinstance(data_type, type) else None
         return None
+
+    # description and rendering
+
+    def describe(self, *, check_presence: bool = True, sizes: bool = False) -> dict[str, Any]:
+        """Describe the stream and its descendants as a JSON-safe dictionary; never loads.
+
+        Args:
+            check_presence: Whether to report each stream's ``state`` (resolved path and status).
+            sizes: Whether to report the size of each stream whose resolved path is a file.
+
+        Returns:
+            The description, as returned by ``describe_contract``.
+        """
+        from .utils import describe_contract
+
+        return describe_contract(self, check_presence=check_presence, sizes=sizes)
+
+    def __rich__(self) -> "rich.tree.Tree":
+        """Render the stream as a ``rich`` tree (used by ``rich.print`` and the rich console).
+
+        Returns:
+            The tree.
+        """
+        from .render import to_rich
+
+        return to_rich(self.describe())
+
+    def _repr_html_(self) -> str:
+        """Render the stream as an HTML tree (used by Jupyter).
+
+        Returns:
+            The HTML fragment.
+        """
+        from .render import to_html
+
+        return to_html(self.describe())
 
     # tree
 

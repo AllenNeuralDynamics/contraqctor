@@ -1,0 +1,259 @@
+"""``describe_contract``: a JSON-safe description of a contract and, optionally, of its state."""
+
+import os
+import pathlib
+import types
+from typing import Any, cast
+
+import pydantic
+
+from contraqctor._typing import ErrorOnLoad
+
+from .base import DataStream
+from .collection import Collection, Dataset, DynamicCollection
+
+__all__ = ["describe_contract"]
+
+SCHEMA_VERSION = 1
+"""Version of the ``describe()`` output format."""
+
+
+def describe_contract(
+    target: DataStream[Any] | type[Collection], *, check_presence: bool = True, sizes: bool = False
+) -> dict[str, Any]:
+    """Describe a contract as a JSON-safe dictionary.
+
+    Everything except ``state`` (and the ``children`` of dynamic collections) depends only on the
+    contract class. Describing never loads data.
+
+    Args:
+        target: A stream (usually a dataset instance), or a ``Collection`` subclass. A class is
+            described as ``cls()`` with ``check_presence=False``.
+        check_presence: Whether to report each stream's ``state`` (resolved path and load status).
+            When False, ``resolved_path`` is never touched.
+        sizes: Whether to report ``state.size_bytes`` for streams whose resolved path is a file.
+
+    Returns:
+        The description; see the ``describe()`` output format.
+
+    Raises:
+        TypeError: If ``target`` is neither a stream nor a ``Collection`` subclass.
+
+    Examples:
+        ```python
+        describe_contract(VrForaging)                 # the contract alone, no disk access
+        describe_contract(VrForaging("session"))      # plus the state of every stream
+        ```
+    """
+    if isinstance(target, type):
+        if not issubclass(target, Collection):
+            raise TypeError(f"Expected a stream or a Collection subclass, got {target!r}.")
+        target, check_presence = target(), False
+    if not isinstance(target, DataStream):
+        raise TypeError(f"Expected a stream or a Collection subclass, got {type(target).__name__}.")
+    description: dict[str, Any] = {"schema_version": SCHEMA_VERSION}
+    description.update(_describe_node(target, check_presence=check_presence, sizes=sizes))
+    return description
+
+
+def _qualified_name(obj: Any) -> str:
+    """Return ``module.QualName`` of a class or callable.
+
+    Args:
+        obj: A class or callable.
+
+    Returns:
+        The qualified name.
+    """
+    qualname = getattr(obj, "__qualname__", None)
+    if not isinstance(qualname, str):
+        obj = type(obj)
+        qualname = obj.__qualname__
+    module = getattr(obj, "__module__", None)
+    return f"{module}.{qualname}" if module else qualname
+
+
+def _to_json(value: Any) -> Any:
+    """Convert a setting value to a JSON-safe value.
+
+    A class or callable becomes ``"module.QualName"``; a module its ``__name__``; a pydantic
+    model ``{"type": "module.QualName", **model_dump(mode="json")}``; a tuple or list a list; a
+    dict a dict (keys as strings); ``None``, ``bool``, ``int``, ``float`` and ``str`` stay as
+    they are; anything else becomes its ``repr()``.
+
+    Args:
+        value: The value to convert.
+
+    Returns:
+        The JSON-safe value.
+    """
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, types.ModuleType):
+        return value.__name__
+    if isinstance(value, pydantic.BaseModel):
+        return {"type": _qualified_name(type(value)), **value.model_dump(mode="json")}
+    if isinstance(value, (tuple, list)):
+        return [_to_json(item) for item in cast(list[Any], value)]
+    if isinstance(value, dict):
+        return {str(key): _to_json(item) for key, item in cast(dict[Any, Any], value).items()}
+    if isinstance(value, type) or callable(value):
+        return _qualified_name(value)
+    return repr(value)
+
+
+def _path_text(path: os.PathLike[str]) -> str:
+    """Return the POSIX form of a path object.
+
+    Args:
+        path: A path object.
+
+    Returns:
+        The path with forward slashes.
+    """
+    as_posix = getattr(path, "as_posix", None)
+    if callable(as_posix):
+        return str(as_posix())
+    return pathlib.PurePath(os.fspath(path)).as_posix()
+
+
+def _kind(node: DataStream[Any]) -> str:
+    """Return the kind of a node.
+
+    Args:
+        node: The stream.
+
+    Returns:
+        ``"collection"``, ``"dynamic"`` or ``"stream"``.
+    """
+    if isinstance(node, Collection):
+        return "collection"
+    if isinstance(node, DynamicCollection):
+        return "dynamic"
+    return "stream"
+
+
+def _aliases(node: DataStream[Any]) -> list[dict[str, Any]]:
+    """Return the aliases that point to ``node`` in its parent collection.
+
+    Args:
+        node: The stream.
+
+    Returns:
+        ``{"name", "deprecated"}`` entries, in declaration order.
+    """
+    parent = node.parent
+    if not isinstance(parent, Collection):
+        return []
+    attr = next((a for a, child in parent._children.items() if child is node), None)
+    return [
+        {"name": alias_name, "deprecated": is_deprecated}
+        for alias_name, (target_attr, is_deprecated) in type(parent)._alias_targets.items()
+        if target_attr == attr
+    ]
+
+
+def _children(node: DataStream[Any]) -> list[DataStream[Any]] | None:
+    """Return the children to describe, without loading.
+
+    Args:
+        node: The stream.
+
+    Returns:
+        The children of a collection, the children of a loaded dynamic collection, else None.
+    """
+    if isinstance(node, Collection):
+        return list(node._children.values())
+    if isinstance(node, DynamicCollection):
+        return list(cast(list[DataStream[Any]], node._data)) if node.has_data else None
+    return None
+
+
+def _status(node: DataStream[Any]) -> str:
+    """Return the load status of a node, without loading.
+
+    Args:
+        node: The stream.
+
+    Returns:
+        ``"absent"``, ``"error"``, ``"loaded"`` or ``"unloaded"``.
+    """
+    if node.is_absent:
+        return "absent"
+    if node.has_error:
+        return "error"
+    if node.has_data:
+        return "loaded"
+    return "unloaded"
+
+
+def _state(node: DataStream[Any], *, sizes: bool) -> dict[str, Any]:
+    """Describe the state of a node: resolved path, status, error and size.
+
+    Resolving the path may pick a ``Paths`` candidate (one ``exists()`` per candidate); nothing is read.
+
+    Args:
+        node: The stream.
+        sizes: Whether to report the size of a resolved file.
+
+    Returns:
+        The ``state`` entry.
+    """
+    try:
+        resolved = node.resolved_path
+    except ValueError:
+        resolved = None
+    status = _status(node)
+    error = None
+    if status == "error":
+        exception = cast(ErrorOnLoad, node._data).exception
+        error = {"type": type(exception).__name__, "message": str(exception)}
+    size = None
+    if sizes and resolved is not None:
+        try:
+            if resolved.is_file():
+                size = resolved.stat().st_size
+        except OSError:
+            size = None
+    return {
+        "resolved_path": None if resolved is None else _path_text(resolved),
+        "status": status,
+        "error": error,
+        "size_bytes": size,
+    }
+
+
+def _describe_node(node: DataStream[Any], *, check_presence: bool, sizes: bool) -> dict[str, Any]:
+    """Describe one node and its children.
+
+    Args:
+        node: The stream.
+        check_presence: Whether to include ``state``.
+        sizes: Whether to include file sizes in ``state``.
+
+    Returns:
+        The node's description (without ``schema_version``).
+    """
+    data_type = node._data_type()
+    has_parent = node.parent is not None
+    children = _children(node)
+    description: dict[str, Any] = {
+        "name": node.name,
+        "type": _qualified_name(type(node)),
+        "kind": _kind(node),
+        "data_type": None if data_type is None else _qualified_name(data_type),
+        "path": _path_text(node.path) if has_parent and node.path is not None else None,
+        "path_candidates": [_path_text(c) for c in node.path_candidates] if has_parent else [],
+        "aliases": _aliases(node),
+        "description": node.description,
+        "optional": node.optional,
+        "settings": _to_json(node._settings()),
+        "details": _to_json(node._describe_details()),
+        "state": _state(node, sizes=sizes) if check_presence else None,
+        "children": None
+        if children is None
+        else [_describe_node(child, check_presence=check_presence, sizes=sizes) for child in children],
+    }
+    if isinstance(node, Dataset):
+        description["version"] = node.version
+    return description
