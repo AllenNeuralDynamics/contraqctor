@@ -11,7 +11,7 @@ from aind_behavior_services.rig import Rig
 from aind_behavior_services.session import Session
 from aind_behavior_services.task import Task
 
-from contraqctor.contract import Collection, Dataset, Metadata, MetadataFile, Paths
+from contraqctor.contract import BaseMetadata, Collection, Dataset, JsonMetadata, Metadata, MetadataFile, Paths
 from contraqctor.contract.json import Json
 from contraqctor.contract.render import print_contract, to_html, to_rich
 
@@ -37,7 +37,7 @@ class TypedDataset(Dataset):
 
 class RawDataset(Dataset):
     version = "0.6.0"
-    metadata = Metadata(
+    metadata = JsonMetadata(
         "behavior/Logs",
         session_path="session_input.json",
         rig_path="rig_input.json",
@@ -86,11 +86,51 @@ def test_raw_json_and_paths_by_hand(session_root):
     assert ds.metadata.rig.data == RIG and isinstance(ds.metadata.task.data, dict)
     assert ds.metadata.session.resolved_path.name == "session_input.json"
     assert ds.metadata.rig.model is None and ds.metadata.rig._data_type() is dict
+    assert "metadata  JsonMetadata" in _render(ds)
 
 
 def test_paths_by_hand_accept_paths_with_fallbacks(session_root):
-    m = Metadata(session_root / "behavior" / "Logs", rig_path=Paths("missing.json", "rig_input.json"), rig=MyRig)
+    m = Metadata(
+        session_root / "behavior" / "Logs",
+        rig_path=Paths("missing.json", "rig_input.json"),
+        session=Session,
+        rig=MyRig,
+        task=MyTask,
+    )
     assert m.rig.data.rig_name == "my-rig"
+
+
+def test_json_is_readable_when_validation_fails(session_root):
+    bad = {"rig_name": "my-rig"}
+    (session_root / "behavior" / "Logs" / "rig_input.json").write_text(json.dumps(bad))
+    rig = TypedDataset(session_root).metadata.rig.load()
+    assert rig.has_error and rig.json == bad
+
+
+def test_json_is_read_once_and_cached(session_root):
+    rig = TypedDataset(session_root).metadata.rig.load()
+    first = rig.json
+    (session_root / "behavior" / "Logs" / "rig_input.json").write_text("{}")
+    assert rig.json is first and rig.data.rig_name == "my-rig"  # cached until the next load
+    rig.load()  # a reload re-reads the file
+    assert rig.json == {} and rig.has_error
+
+
+def test_json_metadata_data_is_the_dict(session_root):
+    raw = RawDataset(session_root).metadata
+    assert raw.rig.data == RIG and raw.rig.json is raw.rig.data
+    assert isinstance(raw, BaseMetadata) and not isinstance(raw, Metadata)
+
+
+def _versions_from(metadata: BaseMetadata) -> dict[str, str]:
+    """Code typed against the base: works for either kind."""
+    return {role: getattr(metadata, role).json["version"] for role in ("session", "rig", "task")}
+
+
+def test_code_typed_against_base_works_with_either(session_root):
+    expected = {"session": "0.13.9", "rig": "1.0.0", "task": "0.6.4"}
+    assert _versions_from(TypedDataset(session_root).metadata) == expected
+    assert _versions_from(RawDataset(session_root).metadata) == expected
 
 
 def test_validation_failure_is_a_load_error(session_root):
@@ -153,7 +193,7 @@ def test_clone_and_copy_keep_models_and_paths(session_root):
 
 
 def test_metadata_subclass_may_declare_extra_files(session_root):
-    class MoreMetadata(Metadata):
+    class MoreMetadata(JsonMetadata):
         end = Json("endsession.json")
 
     (session_root / "behavior" / "Logs" / "endsession.json").write_text('{"ok": true}')
@@ -164,20 +204,28 @@ def test_metadata_subclass_may_declare_extra_files(session_root):
 def test_reserved_and_invalid_arguments():
     with pytest.raises(TypeError, match="collides"):
 
-        class Bad(Metadata):
+        class Bad(JsonMetadata):
             rig = Json("x.json")
 
     with pytest.raises(TypeError, match="pydantic model"):
-        Metadata("x", rig=dict)  # type: ignore[arg-type]
+        Metadata("x", session=Session, rig=dict, task=MyTask)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="use JsonMetadata"):
+        Metadata("x", session=Session, rig=None, task=MyTask)  # type: ignore[arg-type]
 
 
 def test_dataset_declares_at_most_one_metadata():
-    with pytest.raises(TypeError, match="more than one Metadata"):
+    with pytest.raises(TypeError, match="more than one metadata"):
 
         class Two(Dataset):
-            a = Metadata("a")
-            b = Metadata("b")
+            a = JsonMetadata("a")
+            b = Metadata("b", session=Session, rig=MyRig, task=MyTask)
 
     class Fine(Collection):  # plain collections are not restricted
-        a = Metadata("a")
-        b = Metadata("b")
+        a = JsonMetadata("a")
+        b = JsonMetadata("b")
+
+
+def _render(ds) -> str:
+    buffer = io.StringIO()
+    print_contract(ds, console=rich.console.Console(file=buffer, width=200, color_system=None))
+    return buffer.getvalue()

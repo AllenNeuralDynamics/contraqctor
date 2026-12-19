@@ -14,7 +14,7 @@ from .base import (
     resolve_path,
 )
 from .collection import Collection, Dataset, DynamicCollection, alias, deprecated_alias
-from .metadata import Metadata, MetadataFile
+from .metadata import BaseMetadata, JsonMetadata, Metadata, MetadataFile
 from .render import print_contract
 from .utils import describe_contract
 from .versions import ContractVersions, UnsupportedVersionError
@@ -25,6 +25,8 @@ __all__ = [
     "Collection",
     "DynamicCollection",
     "Dataset",
+    "BaseMetadata",
+    "JsonMetadata",
     "Metadata",
     "MetadataFile",
     "ContractVersions",

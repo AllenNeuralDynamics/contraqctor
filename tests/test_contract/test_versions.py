@@ -4,19 +4,19 @@ import json
 
 import pytest
 
-from contraqctor.contract import ContractVersions, Dataset, Metadata, Paths, UnsupportedVersionError
+from contraqctor.contract import ContractVersions, Dataset, JsonMetadata, Paths, UnsupportedVersionError
 from contraqctor.contract.json import Json
 from contraqctor.contract.versions import release_version
 
 
 class V04(Dataset):
     version = "0.4.0"
-    metadata = Metadata("behavior/Logs", task_path="tasklogic_input.json", session_path="session_input.json")
+    metadata = JsonMetadata("behavior/Logs", task_path="tasklogic_input.json", session_path="session_input.json")
 
 
 class V1(Dataset):
     version = "1.0.0"
-    metadata = Metadata("behavior/Logs")
+    metadata = JsonMetadata("behavior/Logs")
 
 
 class NoMetadata(Dataset):
@@ -177,9 +177,26 @@ def test_classes_without_metadata_infer_nothing(tmp_path):
 
 def test_paths_fallbacks_are_used_for_inference(tmp_path):
     class Custom(Dataset):
-        metadata = Metadata("behavior/Logs", task_path=Paths("a.json", "b.json"))
+        metadata = JsonMetadata("behavior/Logs", task_path=Paths("a.json", "b.json"))
 
     _session(tmp_path, {"b.json": {"version": "3.0.0"}})
     versions = ContractVersions()
     versions.register(">=3", Custom)
     assert versions.infer_version(tmp_path) == "3.0.0"
+
+
+def test_version_read_from_typed_metadata_that_fails_validation(tmp_path):
+    from aind_behavior_services.rig import Rig
+    from aind_behavior_services.session import Session
+    from aind_behavior_services.task import Task
+
+    from contraqctor.contract import Metadata
+
+    class Typed(Dataset):
+        metadata = Metadata("behavior/Logs", session=Session, rig=Rig, task=Task)
+
+    _session(tmp_path, {"tasklogic_output.json": {"version": "2.1.0"}})  # not a valid Task
+    versions = ContractVersions()
+    versions.register(">=2", Typed)
+    assert Typed(tmp_path).metadata.task.load().has_error
+    assert versions.infer_version(tmp_path) == "2.1.0"

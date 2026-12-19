@@ -274,15 +274,11 @@ def to_rich(description: dict[str, Any], *, ascii_only: bool = False) -> rich.tr
     metadata_tree = None
     metadata = description.get("metadata")
     if metadata is not None:
-        metadata_tree = rich.tree.Tree(label(metadata, _METADATA_LABEL), guide_style="dim")
+        metadata_tree = rich.tree.Tree(label(metadata, _short_name(metadata["type"])), guide_style="dim")
         add_children(metadata_tree, metadata)
     tree = _ContractTree(label(description), description=description, ascii_only=ascii_only, metadata=metadata_tree)
     add_children(tree, description)
     return tree
-
-
-_METADATA_LABEL = "Metadata"
-"""Type shown on the root line of the metadata block."""
 
 
 _GLYPHS = "".join(_MARKERS.values()) + "·"
@@ -404,5 +400,9 @@ def to_html(description: dict[str, Any]) -> str:
         The HTML fragment.
     """
     metadata = description.get("metadata")
-    block = "" if metadata is None else f'<div class="cqc-metadata">{_html_node(metadata, _METADATA_LABEL)}</div>'
+    block = (
+        ""
+        if metadata is None
+        else f'<div class="cqc-metadata">{_html_node(metadata, _short_name(metadata["type"]))}</div>'
+    )
     return f'<div class="cqc-tree"><style>{_CSS}</style>{block}{_html_node(description)}</div>'

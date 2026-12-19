@@ -5,7 +5,6 @@ holds them by version range, reads the version of a session and opens it with th
 class, so each pipeline does not reimplement "read the version, pick the class by range".
 """
 
-import json
 import logging
 import os
 import re
@@ -17,7 +16,7 @@ from typing_extensions import TypeVar
 
 from .base import StreamPath, _as_path
 from .collection import Dataset
-from .metadata import Metadata
+from .metadata import BaseMetadata
 
 __all__ = ["ContractVersions", "UnsupportedVersionError", "VersionSource", "release_version"]
 
@@ -77,10 +76,11 @@ def _lower_bound(spec: SpecifierSet) -> Version | None:
 
 
 def _metadata_version(dataset: type[Dataset], root: StreamPath) -> str | None:
-    """Read the version from the task file of a dataset class's ``Metadata``.
+    """Read the version from the task file of a dataset class's metadata.
 
-    The task file is read as raw JSON, through the path(s) the class declares; ``version`` is
-    used, else ``schema_version`` (older task files). The session file is never used: its
+    The task file's ``.json`` (the raw object, independent of model validation) is read through
+    the path(s) the class declares, so ``Metadata`` and ``JsonMetadata`` both work; ``version``
+    is used, else ``schema_version`` (older task files). The session file is never used: its
     ``version`` is usually the version of the package that wrote it, not of the dataset.
 
     Args:
@@ -88,19 +88,18 @@ def _metadata_version(dataset: type[Dataset], root: StreamPath) -> str | None:
         root: The root folder of the session.
 
     Returns:
-        The version, or None when the class declares no ``Metadata``, the task file is missing
+        The version, or None when the class declares no metadata, the task file is missing
         or unreadable, or it has no version.
     """
-    attr = next((a for a, child in dataset._declared.items() if isinstance(child, Metadata)), None)
+    attr = next((a for a, child in dataset._declared.items() if isinstance(child, BaseMetadata)), None)
     if attr is None:
         return None
-    metadata: Metadata[Any, Any, Any] = getattr(dataset(root), attr)
-    stream = metadata["task"]
+    metadata: BaseMetadata = getattr(dataset(root), attr)
+    stream = metadata.task
     try:
         if not stream.exists():
             return None
-        with stream.resolved_path.open("r", encoding="utf-8") as file:
-            content = json.load(file)
+        content: Any = stream.json
     except (OSError, ValueError):
         return None
     if isinstance(content, dict):
@@ -119,7 +118,7 @@ class ContractVersions(Generic[TDataset]):
     matching (``"1.0.0-rc.1"`` matches ``">=1.0.0"``).
 
     The version of a session is read by ``version_from``. The default reads the task file of
-    the ``Metadata`` declared by the registered classes (and ``default``): its ``version``, else
+    the metadata declared by the registered classes (and ``default``): its ``version``, else
     its ``schema_version``, through the path(s) each class declares. The session file is not
     used.
 
@@ -129,7 +128,7 @@ class ContractVersions(Generic[TDataset]):
 
     Args:
         version_from: Reads the version of the dataset at a root folder; None to use the
-            task file of the registered classes' ``Metadata``.
+            task file of the registered classes' metadata.
         default: The class used when no version can be found; None to use ``latest``.
 
     Examples:

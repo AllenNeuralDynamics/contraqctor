@@ -11,7 +11,7 @@ from contraqctor._typing import ErrorOnLoad
 
 from .base import DataStream, StreamPath
 from .collection import Collection, Dataset, DynamicCollection
-from .metadata import Metadata
+from .metadata import BaseMetadata
 
 __all__ = ["describe_contract"]
 
@@ -28,7 +28,7 @@ def describe_contract(
     contract class. Describing never loads data.
 
     The top level holds ``schema_version``, ``metadata`` and the description of ``target``. When
-    ``target`` has exactly one direct ``Metadata`` child, that child is described under
+    ``target`` has exactly one direct metadata child (a ``BaseMetadata``), that child is described under
     ``metadata`` and left out of ``children``; otherwise ``metadata`` is None.
 
     Each node reports ``optional`` (True when the node is optional, by its own tag or inherited
@@ -61,7 +61,7 @@ def describe_contract(
     if not isinstance(target, DataStream):
         raise TypeError(f"Expected a stream or a Collection subclass, got {type(target).__name__}.")
     children = _children(target)
-    metadata = [child for child in children or [] if isinstance(child, Metadata)]
+    metadata = [child for child in children or [] if isinstance(child, BaseMetadata)]
     split = metadata[0] if len(metadata) == 1 else None
     description: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
