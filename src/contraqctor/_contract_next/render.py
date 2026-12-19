@@ -106,10 +106,13 @@ def _path_segments(description: dict[str, Any]) -> list[_Segment]:
     candidates = description["path_candidates"] or [path]
     state = description["state"]
     shown, fallback = path, False
-    if state is not None and state["resolved_path"] is not None and len(candidates) > 1:
-        resolved = state["resolved_path"]
-        chosen = next((c for c in candidates if resolved == c or resolved.endswith("/" + c)), path)
-        shown, fallback = chosen, chosen != candidates[0]
+    if state is not None and state.get("fallback_used"):
+        # Which fallback: the longest one the resolved path ends with (the primary is excluded,
+        # since ``describe`` already decided a fallback is in use).
+        resolved = state["resolved_path"] or ""
+        matches = [c for c in candidates[1:] if resolved == c or resolved.endswith("/" + c)]
+        shown = max(matches, key=len) if matches else path
+        fallback = True
     if description["kind"] != "stream" and not shown.endswith("/"):
         shown += "/"
     segments: list[_Segment] = [("path", shown)]
@@ -198,15 +201,43 @@ def _line(description: dict[str, Any], *, ascii_only: bool) -> list[_Segment]:
     return segments
 
 
+class _ContractTree(rich.tree.Tree):
+    """A tree that re-renders itself with ASCII markers on a console that cannot encode the symbols."""
+
+    def __init__(self, label: rich.text.Text, *, description: dict[str, Any], ascii_only: bool) -> None:
+        super().__init__(label, guide_style="dim")
+        self._description = description
+        self._ascii_only = ascii_only
+
+    def __rich_console__(
+        self, console: rich.console.Console, options: rich.console.ConsoleOptions
+    ) -> rich.console.RenderResult:
+        """Render the tree, switching to ASCII markers when ``options.encoding`` needs it.
+
+        Args:
+            console: The console rendering the tree.
+            options: The render options, including the target encoding.
+
+        Yields:
+            The rendered segments.
+        """
+        if not self._ascii_only and _needs_ascii(options.encoding):
+            yield from to_rich(self._description, ascii_only=True).__rich_console__(console, options)
+        else:
+            yield from super().__rich_console__(console, options)
+
+
 def to_rich(description: dict[str, Any], *, ascii_only: bool = False) -> rich.tree.Tree:
     """Build a ``rich`` tree from a description.
 
     Markers: loaded ``●``, absent ``○``, error ``✖``, not loaded ``·`` (ASCII: ``+ o x .``).
-    Collections have no marker, nor does any node of a description made without state.
+    Collections have no marker, nor does any node of a description made without state. The
+    tree switches to ASCII markers by itself when printed to a console whose encoding cannot
+    represent the symbols, so printing it never raises ``UnicodeEncodeError``.
 
     Args:
         description: The output of ``describe()`` / ``describe_contract``.
-        ascii_only: Use ASCII markers and separators only.
+        ascii_only: Always use ASCII markers and separators.
 
     Returns:
         The tree; print it with a ``rich`` console.
@@ -224,25 +255,31 @@ def to_rich(description: dict[str, Any], *, ascii_only: bool = False) -> rich.tr
         for child in node["children"] or []:
             add_children(tree.add(label(child)), child)
 
-    tree = rich.tree.Tree(label(description), guide_style="dim")
+    tree = _ContractTree(label(description), description=description, ascii_only=ascii_only)
     add_children(tree, description)
     return tree
 
 
-def _can_encode(encoding: str) -> bool:
-    """Whether the encoding can represent the tree markers.
+_GLYPHS = "".join(_MARKERS.values()) + "·"
+"""Every non-ASCII character the renderers emit (markers and the notes separator)."""
+
+
+def _needs_ascii(encoding: str) -> bool:
+    """Whether the encoding cannot represent the tree glyphs.
+
+    Shared by every rich entry point (``print_contract``, ``DataStream.__rich__``, ``to_rich``).
 
     Args:
         encoding: An encoding name.
 
     Returns:
-        True if ``●✖○`` can be encoded.
+        True if any of ``●○✖·`` cannot be encoded.
     """
     try:
-        "●✖○".encode(encoding)
+        _GLYPHS.encode(encoding)
     except (UnicodeEncodeError, LookupError):
-        return False
-    return True
+        return True
+    return False
 
 
 def print_contract(
@@ -267,7 +304,7 @@ def print_contract(
     """
     console = console if console is not None else rich.console.Console()
     description = describe_contract(target, check_presence=check_presence)
-    console.print(to_rich(description, ascii_only=not _can_encode(console.encoding)))
+    console.print(to_rich(description, ascii_only=_needs_ascii(console.encoding)))
 
 
 def _value_text(value: Any) -> str:

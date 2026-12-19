@@ -1,5 +1,6 @@
 import io
 import re
+from pathlib import Path
 
 import rich.tree
 from rich.console import Console
@@ -84,6 +85,65 @@ def test_terminal_lines(tmp_path):
     assert "● f  Echo  old.txt (fallback)" in out
     assert "✖ bad  Echo  bad.txt  RuntimeError" in out
     assert "· later  Echo  later.txt  not loaded" in out
+
+
+def _cp1252_console():
+    stream = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    return Console(file=stream, width=200), stream
+
+
+def test_rich_print_of_stream_falls_back_to_ascii(tmp_path):
+    console, stream = _cp1252_console()
+    console.print(Root(tmp_path).load_all())  # __rich__: must not raise UnicodeEncodeError
+    stream.flush()
+    out = stream.buffer.getvalue().decode("cp1252")
+    assert "maybe_top" in out and "o maybe_top" in out and not set("●○✖·") & set(out)
+
+
+def test_to_rich_tree_falls_back_to_ascii_when_printed(tmp_path):
+    console, stream = _cp1252_console()
+    console.print(to_rich(Root(tmp_path).load_all().describe()))
+    stream.flush()
+    assert "●" not in stream.buffer.getvalue().decode("cp1252")
+
+
+def test_fallback_in_subfolder_is_marked(tmp_path):
+    (tmp_path / "new").mkdir()
+    (tmp_path / "new" / "x.csv").write_text("o")
+
+    class C(Collection):
+        f = Echo(Paths("x.csv", "new/x.csv"))
+
+    d = C(tmp_path).describe()
+    assert d["children"][0]["state"]["fallback_used"] is True
+    assert "f  Echo  new/x.csv (fallback)" in _render(to_rich(d))
+
+
+def test_primary_in_use_is_not_marked(tmp_path):
+    (tmp_path / "x.csv").write_text("o")
+
+    class C(Collection):
+        f = Echo(Paths("x.csv", "new/x.csv"))
+
+    d = C(tmp_path).describe()
+    assert d["children"][0]["state"]["fallback_used"] is False and "(fallback)" not in _render(to_rich(d))
+
+
+def test_unreachable_store_does_not_break_rendering(tmp_path, monkeypatch):
+    class C(Collection):
+        f = Echo(Paths("a.txt", "b.txt"))
+
+    def boom(self):
+        raise PermissionError("store unreachable")
+
+    monkeypatch.setattr(Path, "exists", boom)
+    c = C(tmp_path)
+    state = c.describe()["children"][0]["state"]
+    assert state["resolved_path"] is None and state["error"] == {
+        "type": "PermissionError",
+        "message": "store unreachable",
+    }
+    assert "store unreachable" in c._repr_html_() and isinstance(c.__rich__(), rich.tree.Tree)
 
 
 def test_terminal_root_dataset_aliases_and_optional(tmp_path):

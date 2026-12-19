@@ -9,7 +9,7 @@ import pydantic
 
 from contraqctor._typing import ErrorOnLoad
 
-from .base import DataStream
+from .base import DataStream, StreamPath
 from .collection import Collection, Dataset, DynamicCollection
 
 __all__ = ["describe_contract"]
@@ -187,6 +187,24 @@ def _status(node: DataStream[Any]) -> str:
     return "unloaded"
 
 
+def _fallback_used(node: DataStream[Any], resolved: StreamPath | None) -> bool:
+    """Whether the stream's chosen ``Paths`` candidate is a fallback rather than the primary.
+
+    Decided from the stream's own choice, not from the path text; touches no disk.
+
+    Args:
+        node: The stream.
+        resolved: Its resolved path, or None if it could not be resolved.
+
+    Returns:
+        True if a candidate other than the primary is in use.
+    """
+    candidates = node._path_candidates
+    if resolved is None or len(candidates) < 2 or node._chosen_path is None:
+        return False
+    return node._chosen_path != node._join(candidates[0])
+
+
 def _state(node: DataStream[Any], *, sizes: bool) -> dict[str, Any]:
     """Describe the state of a node: resolved path, status, error and size.
 
@@ -199,15 +217,21 @@ def _state(node: DataStream[Any], *, sizes: bool) -> dict[str, Any]:
     Returns:
         The ``state`` entry.
     """
+    resolved: StreamPath | None = None
+    path_error: OSError | None = None
     try:
         resolved = node.resolved_path
     except ValueError:
-        resolved = None
+        pass
+    except OSError as exc:  # an unreachable store must not break describing or rendering
+        path_error = exc
     status = _status(node)
     error = None
     if status == "error":
         exception = cast(ErrorOnLoad, node._data).exception
         error = {"type": type(exception).__name__, "message": str(exception)}
+    elif path_error is not None:
+        error = {"type": type(path_error).__name__, "message": str(path_error)}
     size = None
     if sizes and resolved is not None:
         try:
@@ -217,6 +241,7 @@ def _state(node: DataStream[Any], *, sizes: bool) -> dict[str, Any]:
             size = None
     return {
         "resolved_path": None if resolved is None else _path_text(resolved),
+        "fallback_used": _fallback_used(node, resolved),
         "status": status,
         "error": error,
         "size_bytes": size,
