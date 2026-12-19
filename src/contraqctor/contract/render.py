@@ -104,11 +104,27 @@ def _short_name(qualified: str) -> str:
     return qualified.rsplit(".", 1)[-1]
 
 
+def _metadata_model(description: dict[str, Any]) -> str | None:
+    """Return the model a metadata file loads into, which is what its line shows instead of ``MetadataFile``.
+
+    Args:
+        description: The node's description.
+
+    Returns:
+        The model's class name (``Session``), or None when the node is not a metadata file with a model.
+    """
+    model = (description["settings"] or {}).get("model")
+    if _short_name(description["type"]) == "MetadataFile" and isinstance(model, str):
+        return _short_name(model)
+    return None
+
+
 def _type_label(description: dict[str, Any]) -> str:
     """Return the type shown for a node.
 
     Collections show ``Collection`` (or ``Dataset v<version>``); other streams show their class
-    name, followed by ``[Model]`` / ``[Factory]`` when a ``model`` or ``factory`` setting names a class.
+    name, followed by ``[Model]`` / ``[Factory]`` when a ``model`` or ``factory`` setting names a class;
+    a metadata file shows only its model (``Session``).
 
     Args:
         description: The node's description.
@@ -118,6 +134,9 @@ def _type_label(description: dict[str, Any]) -> str:
     """
     if description["kind"] == "collection":
         return f"Dataset v{description['version']}" if "version" in description else "Collection"
+    model = _metadata_model(description)
+    if model is not None:
+        return model
     label = _short_name(description["type"])
     settings = description["settings"] or {}
     parameter = settings.get("model") or settings.get("factory")
@@ -591,7 +610,7 @@ def _node(description: dict[str, Any], parent: str, folder: str, inherited: bool
         '<span class="cqc-m" aria-hidden="true"></span>',
         f'<span class="cqc-name">{_esc(description["name"])}</span>',
     ]
-    kind = _short_name(description["type"])
+    kind = _metadata_model(description) or _short_name(description["type"])
     if kind != description["name"]:
         line.append(f'<span class="cqc-type">{_esc(kind)}</span>')
     if file:

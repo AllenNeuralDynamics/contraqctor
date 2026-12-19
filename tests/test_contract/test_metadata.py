@@ -179,9 +179,11 @@ def test_renders_show_metadata_as_the_first_child(session_root):
     out = buffer.getvalue()
     # ds.metadata is drawn inside the dataset, before its streams.
     assert out.index("TypedDataset  Dataset v1.0.0") < out.index("metadata  Metadata") < out.index("other")
-    assert "rig  MetadataFile[MyRig]" in out
+    # A metadata file is shown by the model it loads into.
+    assert "rig  MyRig  " in out and "task  MyTask  tasklogic_output.json" in out
     page = to_html(ds.describe())
     assert page.index(">TypedDataset<") < page.index(">metadata<") < page.index(">other<")
+    assert '<span class="cqc-type">MyRig</span>' in page
     assert ">ds.metadata.rig<" in page and "<code>behavior/Logs/rig_output.json</code>" in page
 
 
