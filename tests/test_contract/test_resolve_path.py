@@ -154,3 +154,23 @@ def test_real_folder_resolution(tmp_path):
     assert ds.end_session.data == "end"
     assert ds.session.data == "input"
     assert ds.end_session.resolved_path.exists()
+
+
+def test_case_insensitive_match_warns_once(fs, caplog):
+    base = FakePath(fs, "/s/behavior")
+    with caplog.at_level("WARNING", logger="contraqctor.contract"):
+        resolve_path(base, PurePosixPath("Logs/SESSION_INPUT.json"))
+        resolve_path(base, PurePosixPath("Logs/SESSION_INPUT.json"))
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages == [
+        "Path '/s/behavior/Logs/SESSION_INPUT.json' does not exist; "
+        "using case-insensitive match '/s/behavior/Logs/session_input.json'."
+    ]
+
+
+def test_exact_and_missing_paths_do_not_warn(fs, caplog):
+    base = FakePath(fs, "/s/behavior")
+    with caplog.at_level("WARNING", logger="contraqctor.contract"):
+        resolve_path(base, PurePosixPath("Logs/endsession.json"))
+        resolve_path(base, PurePosixPath("Logs/nothing.json"))
+    assert caplog.records == []

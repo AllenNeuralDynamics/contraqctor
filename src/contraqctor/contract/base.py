@@ -322,6 +322,9 @@ def resolve_path(
     (and reported as missing by the caller). Each folder is listed at most once per
     ``listings`` dictionary, so a resolution over several candidates can share one.
 
+    A case-insensitive match logs a warning naming the declared and the actual path, once per
+    pair in a process (a stream resolves its path on every access).
+
     Args:
         base: The folder ``relative`` is relative to.
         relative: The declared relative path.
@@ -345,6 +348,7 @@ def resolve_path(
         return exact
     listings = {} if listings is None else listings
     current = base
+    drifted = False
     for part in _parts(relative):
         if part in ("", ".", ".."):
             current = current / part
@@ -365,7 +369,28 @@ def resolve_path(
                 f"Path '{exact}' matches several entries of '{current}' that differ only in case: {matches}"
             )
         current = current / matches[0]
+        drifted = True
+    if drifted:
+        _warn_case_drift(exact, current)
     return current
+
+
+_CASE_WARNINGS: set[tuple[str, str]] = set()
+"""``(declared, actual)`` pairs already warned about by ``resolve_path``."""
+
+
+def _warn_case_drift(declared: StreamPath, actual: StreamPath) -> None:
+    """Warn, once per pair, that a declared path was found under a different case.
+
+    Args:
+        declared: The path as declared.
+        actual: The path found case-insensitively.
+    """
+    key = (str(declared), str(actual))
+    if key in _CASE_WARNINGS:
+        return
+    _CASE_WARNINGS.add(key)
+    logger.warning("Path '%s' does not exist; using case-insensitive match '%s'.", declared, actual)
 
 
 def _stem(path: os.PathLike[str]) -> str:
