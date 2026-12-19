@@ -7,16 +7,20 @@ the class body and resolves its path under the instance's root.
 
 import copy
 import inspect
+import keyword
+import re
 import warnings
-from typing import Any, ClassVar, Generic, Iterator, overload
+from typing import Any, ClassVar, Generic, Iterator, cast, overload
 
 import semver
 from typing_extensions import Self, deprecated
 
-from . import base as _base
-from .base import DataStream, TStream
+from contraqctor._typing import ErrorOnLoad
 
-__all__ = ["Collection", "Dataset", "TStream", "alias", "deprecated_alias"]
+from . import base as _base
+from .base import DataStream, Reader, TStream, _implicit_loading
+
+__all__ = ["Collection", "Dataset", "DynamicCollection", "TStream", "alias", "deprecated_alias"]
 
 _LIBRARY_MODULES = frozenset({__name__, _base.__name__})
 _INSTANCE_ATTRIBUTES = frozenset(
@@ -445,3 +449,185 @@ class Dataset(Collection):
         """
         super().__init_subclass__(**kwargs)
         semver.Version.parse(cls.version)
+
+
+def _attribute_form(name: str) -> str:
+    """Return the snake_case attribute form of a child name.
+
+    ``_`` is inserted at lower-to-upper and acronym-to-word boundaries, the result is lowercased
+    and non-identifier characters become ``_`` (``FaceCamera`` -> ``face_camera``).
+
+    Args:
+        name: The child's stream name.
+
+    Returns:
+        The attribute form; it may still not be a valid identifier.
+    """
+    snake = re.sub(r"([a-z])([A-Z])", r"\1_\2", name)
+    snake = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", snake)
+    return re.sub(r"\W", "_", snake.lower())
+
+
+class DynamicCollection(Reader[list[TStream]], Generic[TStream]):
+    """A collection whose children are discovered when it is loaded.
+
+    Subclasses declare settings as fields and implement ``_read() -> list[TStream]``. After a
+    successful read each child gets this collection as parent. Children are reachable by name
+    (``collection["FaceCamera"]``) and by the snake_case form of their name
+    (``collection.face_camera``); accessing them, or iterating, loads the collection implicitly.
+    An errored or absent collection iterates as empty.
+    """
+
+    _is_collection = True
+    _TRANSIENT = (*DataStream._TRANSIENT, "_child_index", "_attr_index")
+
+    def _reset_cache(self) -> None:
+        """Forget cached children and their name indexes along with the rest of the cache."""
+        super()._reset_cache()
+        object.__setattr__(self, "_child_index", {})
+        object.__setattr__(self, "_attr_index", {})
+
+    def load(self) -> Self:
+        """Read the children, then index them by name and attribute form and parent them.
+
+        Duplicate names or attribute forms are recorded as an ``ErrorOnLoad(ValueError)``.
+
+        Returns:
+            The collection, for chaining.
+        """
+        super().load()
+        if self.has_data:
+            try:
+                self._index_children(self._data)
+            except (TypeError, ValueError) as exc:
+                self._reset_cache()
+                object.__setattr__(self, "_data", ErrorOnLoad(self, exception=exc))
+        return self
+
+    def _index_children(self, children: Any) -> None:
+        """Validate the children read by ``_read``, index them and set their parent.
+
+        Args:
+            children: The value returned by ``_read``.
+
+        Raises:
+            TypeError: If ``children`` is not a list of streams.
+            ValueError: If two children share a name or an attribute form.
+        """
+        if not isinstance(children, list) or not all(isinstance(c, DataStream) for c in children):
+            raise TypeError(f"{type(self).__name__}._read() must return a list of streams.")
+        by_name: dict[str, DataStream[Any]] = {}
+        for child in children:
+            if child.name in by_name:
+                raise ValueError(f"Duplicate child name '{child.name}' in '{self.resolved_name}'.")
+            by_name[child.name] = child
+        by_attr: dict[str, DataStream[Any]] = {}
+        for name, child in by_name.items():
+            attr = _attribute_form(name)
+            if not self._is_free_attribute(attr):
+                continue
+            if attr in by_attr:
+                raise ValueError(
+                    f"Children '{by_attr[attr].name}' and '{name}' of '{self.resolved_name}' "
+                    f"share the attribute name '{attr}'."
+                )
+            by_attr[attr] = child
+        for child in children:
+            child._set_parent(self)
+        object.__setattr__(self, "_child_index", by_name)
+        object.__setattr__(self, "_attr_index", by_attr)
+
+    def _is_free_attribute(self, attr: str) -> bool:
+        """Whether a child can be reached as attribute ``attr``.
+
+        Args:
+            attr: Attribute form of a child name.
+
+        Returns:
+            False for non-identifiers, keywords, private names and existing members.
+        """
+        return (
+            attr.isidentifier()
+            and not keyword.iskeyword(attr)
+            and not attr.startswith("_")
+            and not hasattr(type(self), attr)
+            and attr not in self.__dict__
+            and attr not in getattr(type(self), "__dataclass_fields__", {})
+        )
+
+    def _loaded_children(self) -> list[TStream]:
+        """Return the children, loading implicitly when allowed.
+
+        Returns:
+            The children; empty when the collection errored or is absent.
+
+        Raises:
+            ValueError: If the collection is not loaded and implicit loading is disabled.
+        """
+        if not (self.has_data or self.has_error or self.is_absent):
+            if not _implicit_loading.get():
+                raise ValueError("Data has not been loaded yet.")
+            self.load()
+        return list(self._data) if self.has_data else []
+
+    def __iter__(self) -> Iterator[TStream]:
+        """Iterate over the children, loading implicitly.
+
+        Returns:
+            An iterator over the children; empty when errored or absent.
+        """
+        return iter(self._loaded_children())
+
+    def __getitem__(self, name: str) -> TStream:
+        """Return a child by name, loading implicitly.
+
+        Args:
+            name: The child's stream name.
+
+        Returns:
+            The child.
+
+        Raises:
+            KeyError: If there is no child with that name.
+        """
+        self._loaded_children()
+        try:
+            return cast(TStream, self._child_index[name])
+        except KeyError:
+            state = " (the collection failed to load)" if self.has_error else ""
+            raise KeyError(f"No child named '{name}' in '{self.resolved_name}'{state}.") from None
+
+    def __getattr__(self, name: str) -> TStream:
+        """Return a child by the attribute form of its name, loading implicitly.
+
+        Names starting with ``_``, fields and class members raise ``AttributeError`` immediately,
+        without loading, so ``copy``, ``pickle`` and attribute probes never trigger a load.
+
+        Args:
+            name: Attribute form of a child name.
+
+        Returns:
+            The child.
+
+        Raises:
+            AttributeError: If no child has that attribute form.
+        """
+        cls = type(self)
+        if name.startswith("_") or name in getattr(cls, "__dataclass_fields__", {}) or hasattr(cls, name):
+            raise AttributeError(f"'{cls.__name__}' object has no attribute '{name}'")
+        try:
+            self._loaded_children()
+        except ValueError as exc:
+            raise AttributeError(f"'{cls.__name__}' object has no attribute '{name}' (not loaded)") from exc
+        try:
+            return cast(TStream, self._attr_index[name])
+        except KeyError:
+            raise AttributeError(f"'{cls.__name__}' object has no attribute or child '{name}'") from None
+
+    def __dir__(self) -> list[str]:
+        """List members and the attribute forms of loaded children; does not load.
+
+        Returns:
+            Sorted attribute names.
+        """
+        return sorted(set(super().__dir__()) | set(self._attr_index))
