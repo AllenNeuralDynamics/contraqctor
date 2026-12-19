@@ -24,7 +24,7 @@ from harp.protocol import RegisterBase
 from pydantic import AnyHttpUrl, BaseModel, Field
 from typing_extensions import TypeAliasType, TypeVar
 
-from .base import DataStream, Reader, StreamPath, local_file
+from .base import DataStream, Reader, StreamPath, local_file, resolve_path
 from .collection import DynamicCollection
 
 if TYPE_CHECKING:
@@ -297,7 +297,7 @@ def _resolve_device_yml(hint: DeviceYmlSource, folder: StreamPath) -> bytes:
         case DeviceYmlByFile(path=path):
             # If a device.yml is provided we trivially pass it to the reader
             if path is None:
-                return (folder / "device.yml").read_bytes()
+                return resolve_path(folder, pathlib.PurePath("device.yml")).read_bytes()
             return pathlib.Path(path).read_bytes()
 
         case DeviceYmlByUrl(url=url):

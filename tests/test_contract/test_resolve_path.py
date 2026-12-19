@@ -1,11 +1,15 @@
 """Tests for case-insensitive path resolution (``resolve_path``) and its use by streams."""
 
+import fnmatch
+import io
 from pathlib import PurePosixPath
 
 import pytest
 
 from contraqctor.contract.base import AmbiguousPathError, Paths, Reader, optional, resolve_path
+from contraqctor.contract.camera import Camera
 from contraqctor.contract.collection import Collection
+from contraqctor.contract.harp import DeviceYmlByFile, _resolve_device_yml
 
 
 class FakeFs:
@@ -41,8 +45,28 @@ class FakePath:
     def __hash__(self):
         return hash(self.p)
 
-    def open(self, *args, **kwargs):  # part of the path API checked by ``_as_path``
-        raise NotImplementedError
+    def open(self, mode="r", *args, **kwargs):
+        if str(self.p) not in self.fs.files:
+            raise FileNotFoundError(str(self.p))
+        return io.StringIO(self.fs.files[str(self.p)])
+
+    def glob(self, pattern):  # case-sensitive, like a POSIX file system
+        return [self / name for name in self.fs.entries(str(self.p)) if fnmatch.fnmatchcase(name, pattern)]
+
+    def is_dir(self):
+        return bool(self.fs.entries(str(self.p)))
+
+    @property
+    def parent(self):
+        return FakePath(self.fs, str(self.p.parent))
+
+    @property
+    def stem(self):
+        return self.p.stem
+
+    @property
+    def suffix(self):
+        return self.p.suffix
 
     @property
     def name(self):
@@ -58,6 +82,9 @@ class FakePath:
 
     def read_text(self, *args, **kwargs):
         return self.fs.files[str(self.p)]
+
+    def read_bytes(self):
+        return self.read_text().encode()
 
 
 class TextFile(Reader[str]):
@@ -174,3 +201,35 @@ def test_exact_and_missing_paths_do_not_warn(fs, caplog):
         resolve_path(base, PurePosixPath("Logs/endsession.json"))
         resolve_path(base, PurePosixPath("Logs/nothing.json"))
     assert caplog.records == []
+
+
+METADATA_CSV = "ReferenceTime,CameraFrameNumber,CameraFrameTime\n0.0,0,10.0\n0.1,1,10.1\n"
+
+
+def test_harp_device_yml_is_found_case_insensitively(caplog):
+    fs = FakeFs({"/d/Device.YML": "device: Dev"})
+    with caplog.at_level("WARNING", logger="contraqctor.contract"):
+        assert _resolve_device_yml(DeviceYmlByFile(), FakePath(fs, "/d")) == b"device: Dev"
+    assert "case-insensitive match '/d/Device.YML'" in caplog.text
+
+
+def test_camera_metadata_and_video_are_found_case_insensitively(caplog):
+    fs = FakeFs({"/cam/Metadata.CSV": METADATA_CSV, "/cam/Video.MP4": ""})
+    with caplog.at_level("WARNING", logger="contraqctor.contract"):
+        data = Camera(FakePath(fs, "/cam")).read()
+    assert len(data.metadata) == 2 and str(data.video_path) == "/cam/Video.MP4"
+    assert "'/cam/Metadata.CSV'" in caplog.text and "'/cam/Video.MP4'" in caplog.text
+
+
+def test_camera_exact_video_preferred_and_ambiguity_raises():
+    fs = FakeFs({"/cam/metadata.csv": METADATA_CSV, "/cam/video.avi": "", "/cam/VIDEO.mp4": ""})
+    assert str(Camera(FakePath(fs, "/cam")).read().video_path) == "/cam/video.avi"
+    fs = FakeFs({"/cam/metadata.csv": METADATA_CSV, "/cam/Video.mp4": "", "/cam/VIDEO.mp4": ""})
+    with pytest.raises(AmbiguousPathError):
+        Camera(FakePath(fs, "/cam")).read()
+
+
+def test_camera_without_video_still_reports_missing():
+    fs = FakeFs({"/cam/metadata.csv": METADATA_CSV, "/cam/other.mp4": ""})
+    with pytest.raises(FileNotFoundError, match="No video file"):
+        Camera(FakePath(fs, "/cam")).read()
