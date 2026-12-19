@@ -22,6 +22,7 @@ dependencies = [
     'jinja2',
     'matplotlib',
     'numpy',
+    'packaging',
     'pandas',
     'pydantic',
     'pyyaml',
