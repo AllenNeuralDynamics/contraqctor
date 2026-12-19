@@ -79,6 +79,27 @@ from contraqctor.contract import print_contract
 print_contract(my_dataset)
 ```
 
+Session, rig and task files go in a `Metadata` slot, and `ContractVersions` opens a session with the contract
+that fits the version in its task-logic file:
+
+```python
+from aind_behavior_services import Rig, Session, Task
+
+from contraqctor.contract import ContractVersions, Metadata, VersionRange
+
+
+class MyDatasetV1(Dataset):
+    version = "1.0.0"
+    # `session_output.json`, else `session_input.json`; same for the rig and the task logic
+    metadata = Metadata("behavior/Logs", session=Session, rig=Rig, task=Task)
+    behavior = Behavior("behavior")
+
+
+versions = ContractVersions(VersionRange(">=1.0,<2", MyDatasetV1))
+ds = versions.open("path/to/dataset")
+rig = ds.metadata.rig.data  # a Rig
+```
+
 Coming from an earlier version? See the [migration guide](https://github.com/AllenNeuralDynamics/contraqctor/blob/main/docs/migration-0.7.md).
 
 ### Quality Control of Primary Data

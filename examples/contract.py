@@ -2,11 +2,21 @@
 
 from aind_behavior_services import Rig, Session, Task
 
-from contraqctor.contract import Collection, Dataset, Paths, deprecated_alias, optional, print_contract
+from contraqctor.contract import (
+    Collection,
+    ContractVersions,
+    Dataset,
+    Metadata,
+    Paths,
+    VersionRange,
+    deprecated_alias,
+    optional,
+    print_contract,
+)
 from contraqctor.contract.camera import Camera
 from contraqctor.contract.csv import Csv
 from contraqctor.contract.harp import HarpDevice
-from contraqctor.contract.json import PydanticModel, SoftwareEvents
+from contraqctor.contract.json import SoftwareEvents
 from contraqctor.contract.mux import MapFromPaths
 from contraqctor.contract.render import to_html
 from contraqctor.contract.text import Text
@@ -122,14 +132,6 @@ class Logs(Collection):
     )
 
 
-class InputSchemas(Collection):
-    """Configuration files for the behavior rig, task_logic and session."""
-
-    rig = PydanticModel("rig_input.json", model=Rig)
-    task_logic = PydanticModel("tasklogic_input.json", model=Task)
-    session = PydanticModel("session_input.json", model=Session)
-
-
 class Behavior(Collection):
     """Data from the Behavior modality."""
 
@@ -172,13 +174,14 @@ class Behavior(Collection):
         description="Contains information that allows the post-hoc alignment of visual stimuli to the behavior data.",
     )
     logs = Logs("Logs")
-    input_schemas = InputSchemas("Logs")
 
 
 class MyDataset(Dataset):
     """My dataset."""
 
     version = "1.0.0"
+    # The session, rig and task files: `*_output.json`, else `*_input.json`. The task file is optional.
+    metadata = Metadata("behavior/Logs", session=Session, rig=Rig, task=Task)
     behavior = Behavior("behavior", description="Data from the Behavior modality")
     behavior_videos = MapFromPaths(
         "behavior-videos",
@@ -187,13 +190,18 @@ class MyDataset(Dataset):
     )
 
 
+# Pick the contract that fits the version in the task-logic file.
+versions = ContractVersions(VersionRange(">=1.0,<2", MyDataset))
+
+
 if __name__ == "__main__":
     my_dataset = MyDataset(r"path_to_data")
+    # or: my_dataset = versions.open(r"path_to_data")
     print_contract(my_dataset)
 
     # Typed access: `data` is a pandas DataFrame, `rig` is an Rig.
     print(my_dataset.behavior.is_stopped.data)
-    print(my_dataset.behavior.input_schemas.session.data)
+    print(my_dataset.metadata.session.data)
 
     # Children of a MapFromPaths are discovered on disk; the attribute is the snake_case form of the name.
     print(my_dataset.behavior_videos.face_camera)
@@ -209,7 +217,8 @@ if __name__ == "__main__":
         print(my_dataset.behavior.harp_sniff_detector)
 
     # Untyped lookup by name still works.
-    print(my_dataset["behavior"]["input_schemas"]["session"].data)
+    print(my_dataset["metadata"]["session"].data)
+    print(my_dataset.metadata.rig.json)  # the raw dict, even if validation fails
 
     print(len([x for x in my_dataset.walk() if isinstance(x, SoftwareEvents)]))
 
