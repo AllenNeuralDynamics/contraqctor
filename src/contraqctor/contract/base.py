@@ -14,7 +14,7 @@ import os
 import pathlib
 import typing
 from contextlib import contextmanager
-from typing import IO, Any, ClassVar, Generic, Iterator, Protocol, TypeAlias, cast, runtime_checkable
+from typing import IO, Any, Callable, ClassVar, Generic, Iterator, Protocol, TypeAlias, cast, runtime_checkable
 
 from typing_extensions import Self, TypeVar, dataclass_transform
 
@@ -207,6 +207,10 @@ class AbsentStreamError(FileNotFoundError):
     """Raised by ``.data`` on an optional stream that was loaded and found absent."""
 
 
+class AmbiguousPathError(OSError):
+    """Raised when a declared path matches several entries of a folder that differ only in case."""
+
+
 def _as_path(value: Any) -> StreamPath:
     """Convert one path to a path object.
 
@@ -252,6 +256,118 @@ def _path_candidates_from(value: Any) -> tuple[StreamPath, ...]:
     return (_as_path(value),)
 
 
+def _parts(path: Any) -> tuple[str, ...]:
+    """Return the components of a relative path object.
+
+    Args:
+        path: A path object.
+
+    Returns:
+        Its ``parts`` when it has them, else the parts of its ``os.fspath`` form.
+    """
+    parts = getattr(path, "parts", None)
+    if isinstance(parts, tuple):
+        return cast(tuple[str, ...], parts)
+    return pathlib.PurePath(os.fspath(path)).parts
+
+
+def _is_absolute(path: Any) -> bool:
+    """Whether a path object is absolute.
+
+    Args:
+        path: A path object.
+
+    Returns:
+        The result of its ``is_absolute()`` when it has one, else of its ``os.fspath`` form.
+    """
+    is_absolute = getattr(path, "is_absolute", None)
+    if callable(is_absolute):
+        return bool(is_absolute())
+    return pathlib.PurePath(os.fspath(path)).is_absolute()
+
+
+def _list_folder(folder: StreamPath) -> list[str]:
+    """List the entry names of a folder.
+
+    Args:
+        folder: The folder.
+
+    Returns:
+        The names of its entries; empty when it does not exist or cannot be listed.
+    """
+    iterdir = getattr(folder, "iterdir", None)
+    try:
+        entries = iterdir() if callable(iterdir) else folder.glob("*")
+        return [entry.name for entry in entries]
+    except (OSError, NotImplementedError):
+        return []
+
+
+FolderListings: TypeAlias = dict[str, list[str]]
+"""Entry names of the folders listed during one resolution, keyed by ``str(folder)``."""
+
+
+def resolve_path(
+    base: StreamPath,
+    relative: StreamPath,
+    *,
+    listings: FolderListings | None = None,
+    list_folder: Callable[[StreamPath], list[str]] = _list_folder,
+) -> StreamPath:
+    """Join ``relative`` to ``base``, matching components case-insensitively when needed.
+
+    The exact path is used when it exists. Otherwise each component of ``relative`` is looked
+    up in the listing of the folder above it: an entry with the exact name is used as is, else
+    the single entry whose name differs only in case. With no match the exact path is returned
+    (and reported as missing by the caller). Each folder is listed at most once per
+    ``listings`` dictionary, so a resolution over several candidates can share one.
+
+    Args:
+        base: The folder ``relative`` is relative to.
+        relative: The declared relative path.
+        listings: Folder listings already made in this resolution; filled in place.
+        list_folder: Lists the entry names of a folder (replaceable in tests).
+
+    Returns:
+        The resolved path; ``base / relative`` when it exists or when nothing matches.
+
+    Raises:
+        AmbiguousPathError: If a component matches several entries that differ only in case.
+
+    Examples:
+        ```python
+        resolve_path(Path("session/behavior"), Path("Logs/EndSession.json"))
+        # -> session/behavior/Logs/endsession.json on a case-sensitive file system
+        ```
+    """
+    exact = base / relative
+    if exact.exists() or _is_absolute(relative):
+        return exact
+    listings = {} if listings is None else listings
+    current = base
+    for part in _parts(relative):
+        if part in ("", ".", ".."):
+            current = current / part
+            continue
+        key = str(current)
+        names = listings.get(key)
+        if names is None:
+            names = listings[key] = list_folder(current)
+        if part in names:
+            current = current / part
+            continue
+        folded = part.casefold()
+        matches = sorted(name for name in names if name.casefold() == folded)
+        if not matches:
+            return exact
+        if len(matches) > 1:
+            raise AmbiguousPathError(
+                f"Path '{exact}' matches several entries of '{current}' that differ only in case: {matches}"
+            )
+        current = current / matches[0]
+    return current
+
+
 def _stem(path: os.PathLike[str]) -> str:
     """Return the stem of a path object.
 
@@ -271,6 +387,7 @@ _STATE_DEFAULTS: dict[str, Any] = {
     "_parent": None,
     "_default_name": None,
     "_optional": False,
+    "_optional_children": False,
     "_name": None,
     "_description": None,
     "_path_candidates": (),
@@ -316,6 +433,7 @@ class DataStream(abc.ABC, Generic[TData]):
     _parent: "DataStream[Any] | None"
     _default_name: str | None
     _optional: bool
+    _optional_children: bool
     _name: str | None
     _description: str | None
     _path_candidates: tuple[StreamPath, ...]
@@ -468,8 +586,27 @@ class DataStream(abc.ABC, Generic[TData]):
 
     @property
     def optional(self) -> bool:
-        """Whether the stream was tagged with ``optional(...)``."""
-        return self._optional
+        """Whether the stream is optional.
+
+        True when it was tagged with ``optional(...)``, or when an ancestor was tagged with
+        ``optional(..., include_children=True)``.
+        """
+        if self._optional:
+            return True
+        node = self._parent
+        while node is not None:
+            if node._optional_children:
+                return True
+            node = node._parent
+        return False
+
+    @property
+    def optional_children(self) -> bool:
+        """Whether the stream was tagged with ``optional(..., include_children=True)``.
+
+        Every descendant of such a stream is optional, including children created at load time.
+        """
+        return self._optional_children
 
     # location
 
@@ -478,18 +615,23 @@ class DataStream(abc.ABC, Generic[TData]):
         """All declared candidate paths, primary first; empty when the stream has no path."""
         return self._path_candidates
 
-    def _join(self, candidate: StreamPath) -> StreamPath:
-        """Join a candidate with the parent's resolved path.
+    def _join(self, candidate: StreamPath, listings: FolderListings | None = None) -> StreamPath:
+        """Join a candidate with the parent's resolved path, matching case-insensitively on a miss.
 
         Args:
             candidate: One of the stream's own candidates.
+            listings: Folder listings shared by the candidates of one resolution.
 
         Returns:
-            The candidate under the parent's ``resolved_path``, or the candidate itself without parent.
+            The candidate under the parent's ``resolved_path`` (see ``resolve_path``), or the
+            candidate itself without parent.
+
+        Raises:
+            AmbiguousPathError: If the candidate matches several entries that differ only in case.
         """
         if self._parent is None:
             return candidate
-        return self._parent.resolved_path / candidate
+        return resolve_path(self._parent.resolved_path, candidate, listings=listings)
 
     @property
     def resolved_path(self) -> StreamPath:
@@ -519,29 +661,46 @@ class DataStream(abc.ABC, Generic[TData]):
 
         Returns:
             The first candidate that exists, or the primary when none does.
+
+        Raises:
+            AmbiguousPathError: If a candidate tried matches several entries that differ only in case.
         """
-        full = [self._join(candidate) for candidate in self._path_candidates]
-        for index, path in enumerate(full):
+        listings: FolderListings = {}
+        primary: StreamPath | None = None
+        for candidate in self._path_candidates:
+            path = self._join(candidate, listings)
+            if primary is None:
+                primary = path
             if path.exists():
-                if index > 0:
+                if path is not primary:
                     logger.warning(
                         "Stream '%s': primary path '%s' does not exist; using fallback '%s'.",
                         self.resolved_name,
-                        full[0],
+                        primary,
                         path,
                     )
                 return path
-        return full[0]
+        return cast(StreamPath, primary)
 
     def exists(self) -> bool:
         """Whether any candidate path exists.
+
+        Candidates are matched case-insensitively on a miss (see ``resolve_path``); a candidate
+        matching several entries counts as existing, and its load reports the ambiguity.
 
         Returns:
             True if any candidate exists, or if the stream has no path of its own.
         """
         if not self._path_candidates:
             return True
-        return any(self._join(candidate).exists() for candidate in self._path_candidates)
+        listings: FolderListings = {}
+        for candidate in self._path_candidates:
+            try:
+                if self._join(candidate, listings).exists():
+                    return True
+            except AmbiguousPathError:
+                return True
+        return False
 
     # loading
 
@@ -567,17 +726,17 @@ class DataStream(abc.ABC, Generic[TData]):
     def load(self) -> Self:
         """Read the data and cache it, or cache the error or the absence.
 
-        An optional stream that does not exist is recorded as absent without reading.
-        A ``Paths`` choice is re-decided before reading.
+        An optional stream (see ``optional``) that does not exist is recorded as absent without
+        reading. A ``Paths`` choice is re-decided before reading.
 
         Returns:
             The stream, for chaining.
         """
         self._reset_cache()
-        if self._optional and not self.exists():
-            object.__setattr__(self, "_absent", True)
-            return self
         try:
+            if self.optional and not self.exists():
+                object.__setattr__(self, "_absent", True)
+                return self
             data: Any = self.read()
         except Exception as exc:  # pylint: disable=broad-except
             data = ErrorOnLoad(cast(Any, self), exception=self._explain_error(exc))
@@ -597,7 +756,7 @@ class DataStream(abc.ABC, Generic[TData]):
             return exc
         try:
             tried = [str(self._join(candidate)) for candidate in self._path_candidates]
-        except ValueError:
+        except (ValueError, OSError):
             tried = [str(candidate) for candidate in self._path_candidates]
         error = FileNotFoundError(f"Stream '{self.resolved_name}': none of the candidate paths could be read: {tried}")
         error.__cause__ = exc
@@ -811,19 +970,34 @@ TStream = TypeVar("TStream", bound=DataStream[Any])
 """Type variable for a stream type."""
 
 
-def optional(stream: TStream) -> TStream:
+def optional(stream: TStream, *, include_children: bool = False) -> TStream:
     """Tag a stream as optional.
 
     An optional stream that does not exist is recorded as absent when loaded, rather than as an
     error. The stream itself is returned, so the declared type is unchanged and never ``None``.
 
+    With ``include_children=True`` every descendant is optional too: the declared children of a
+    collection, and the children a dynamic collection creates when it loads (the registers of a
+    ``HarpDevice``, the matches of a ``MapFromPaths``). Descendants inherit the setting through
+    their parent, so it also applies to children created later and survives cloning.
+
     Args:
         stream: The stream to tag.
+        include_children: Whether every descendant of the stream is optional as well.
 
     Returns:
         The same stream.
+
+    Examples:
+        ```python
+        class Behavior(Collection):
+            # A command folder only holds the registers that were written.
+            harp_commands = optional(HarpDevice("HarpCommands/Behavior.harp"), include_children=True)
+        ```
     """
     object.__setattr__(stream, "_optional", True)
+    if include_children:
+        object.__setattr__(stream, "_optional_children", True)
     return stream
 
 
@@ -932,4 +1106,5 @@ class Reader(_StreamFields, DataStream[TData]):  # pyright: ignore[reportIncompa
             changes["path"] = Paths(*self._path_candidates)
         clone = dataclasses.replace(self, **changes)
         object.__setattr__(clone, "_optional", self._optional)
+        object.__setattr__(clone, "_optional_children", self._optional_children)
         return clone

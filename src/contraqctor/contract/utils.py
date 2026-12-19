@@ -202,7 +202,10 @@ def _fallback_used(node: DataStream[Any], resolved: StreamPath | None) -> bool:
     candidates = node._path_candidates
     if resolved is None or len(candidates) < 2 or node._chosen_path is None:
         return False
-    return node._chosen_path != node._join(candidates[0])
+    try:
+        return node._chosen_path != node._join(candidates[0])
+    except OSError:
+        return False
 
 
 def _state(node: DataStream[Any], *, sizes: bool) -> dict[str, Any]:
@@ -272,6 +275,7 @@ def _describe_node(node: DataStream[Any], *, check_presence: bool, sizes: bool) 
         "aliases": _aliases(node),
         "description": node.description,
         "optional": node.optional,
+        "optional_children": node.optional_children,
         "settings": _to_json(node._settings()),
         "details": _to_json(node._describe_details()),
         "state": _state(node, sizes=sizes) if check_presence else None,

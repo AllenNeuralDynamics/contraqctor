@@ -3,6 +3,7 @@
 from . import camera, csv, harp, json, mux, render, text, utils
 from .base import (
     AbsentStreamError,
+    AmbiguousPathError,
     DataStream,
     Paths,
     Reader,
@@ -10,6 +11,7 @@ from .base import (
     implicit_loading,
     local_file,
     optional,
+    resolve_path,
 )
 from .collection import Collection, Dataset, DynamicCollection, alias, deprecated_alias
 from .render import print_contract
@@ -27,6 +29,8 @@ __all__ = [
     "Paths",
     "StreamPath",
     "AbsentStreamError",
+    "AmbiguousPathError",
+    "resolve_path",
     "implicit_loading",
     "local_file",
     "describe_contract",
