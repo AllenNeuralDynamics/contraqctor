@@ -13,7 +13,7 @@ from aind_behavior_services.task import Task
 
 from contraqctor.contract import BaseMetadata, Collection, Dataset, JsonMetadata, Metadata, MetadataFile, Paths
 from contraqctor.contract.json import Json
-from contraqctor.contract.render import print_contract, to_html, to_rich
+from contraqctor.contract.render import print_contract, to_html
 
 
 class MyRig(Rig):
@@ -172,17 +172,16 @@ def test_describe_without_metadata(tmp_path):
     assert Plain(tmp_path).describe()["metadata"] is None
 
 
-def test_renders_show_metadata_before_tree(session_root):
+def test_renders_show_metadata_as_the_first_child(session_root):
     ds = TypedDataset(session_root).load_all()
     buffer = io.StringIO()
     print_contract(ds, console=rich.console.Console(file=buffer, width=200, color_system=None))
     out = buffer.getvalue()
-    assert out.index("metadata  Metadata") < out.index("TypedDataset  Dataset v1.0.0") < out.index("other")
+    # ds.metadata is drawn inside the dataset, before its streams.
+    assert out.index("TypedDataset  Dataset v1.0.0") < out.index("metadata  Metadata") < out.index("other")
     assert "rig  MetadataFile[MyRig]" in out
-    assert to_rich(ds.describe()).metadata is not None
     page = to_html(ds.describe())
-    # The metadata block comes before the tree.
-    assert page.index('class="cqc-metadata"') < page.index(">TypedDataset<") < page.index(">other<")
+    assert page.index(">TypedDataset<") < page.index(">metadata<") < page.index(">other<")
     assert ">ds.metadata.rig<" in page and "<code>behavior/Logs/rig_output.json</code>" in page
 
 

@@ -86,7 +86,6 @@ _CSS = (
     ".cqc-tree .cqc-message{color:var(--cqc-err);overflow-wrap:anywhere}"
     ".cqc-tree .cqc-head{margin:0 0 .8em}"
     ".cqc-tree .cqc-head p{margin-top:.25em}"
-    ".cqc-tree .cqc-metadata{margin-bottom:.6em}"
 )
 
 _Segment = tuple[str, str]
@@ -251,12 +250,10 @@ class _ContractTree(rich.tree.Tree):
         *,
         description: dict[str, Any],
         ascii_only: bool,
-        metadata: rich.tree.Tree | None = None,
     ) -> None:
         super().__init__(label, guide_style="dim")
         self._description = description
         self._ascii_only = ascii_only
-        self.metadata = metadata
 
     def __rich_console__(
         self, console: rich.console.Console, options: rich.console.ConsoleOptions
@@ -273,8 +270,6 @@ class _ContractTree(rich.tree.Tree):
         if not self._ascii_only and _needs_ascii(options.encoding):
             yield from to_rich(self._description, ascii_only=True).__rich_console__(console, options)
             return
-        if self.metadata is not None:
-            yield from console.render(self.metadata, options)
         yield from super().__rich_console__(console, options)
 
 
@@ -282,8 +277,8 @@ def to_rich(description: dict[str, Any], *, ascii_only: bool = False) -> rich.tr
     """Build a ``rich`` tree from a description.
 
     Markers: loaded ``●``, absent ``○``, error ``✖``, not loaded ``·`` (ASCII: ``+ o x .``).
-    The dataset's ``metadata`` (when the description has one) is drawn as a separate tree,
-    printed before the stream tree and kept in the returned tree's ``metadata`` attribute.
+    The dataset's ``metadata`` (when the description has one) is drawn as the dataset's first
+    child, since it is reached as ``ds.metadata``.
     Collections have no marker, nor does any node of a description made without state. The
     tree switches to ASCII markers by itself when printed to a console whose encoding cannot
     represent the symbols, so printing it never raises ``UnicodeEncodeError``.
@@ -308,12 +303,11 @@ def to_rich(description: dict[str, Any], *, ascii_only: bool = False) -> rich.tr
         for child in node["children"] or []:
             add_children(tree.add(label(child)), child)
 
-    metadata_tree = None
+    tree = _ContractTree(label(description), description=description, ascii_only=ascii_only)
+    # The metadata is reached as ``ds.metadata``, so it is drawn as the dataset's first child.
     metadata = description.get("metadata")
     if metadata is not None:
-        metadata_tree = rich.tree.Tree(label(metadata, _short_name(metadata["type"])), guide_style="dim")
-        add_children(metadata_tree, metadata)
-    tree = _ContractTree(label(description), description=description, ascii_only=ascii_only, metadata=metadata_tree)
+        add_children(tree.add(label(metadata, _short_name(metadata["type"]))), metadata)
     add_children(tree, description)
     return tree
 
@@ -632,7 +626,7 @@ def to_html(description: dict[str, Any]) -> str:
     A tree with one line per stream (name, type, file and tags). Collections start open; every
     stream can be opened to show its description, the Python expression that reaches it
     (``ds.behavior.harp_behavior``), its path from the dataset root, fallbacks, reader and
-    settings. Metadata files come first. A contract class renders without state (what a docs
+    settings. The metadata is the dataset's first child (``ds.metadata``). A contract class renders without state (what a docs
     build sees); a loaded dataset adds error and absent tags and counts on every collection.
     Fonts and colors follow the host page; all text is escaped and there is no JavaScript.
 
@@ -642,6 +636,10 @@ def to_html(description: dict[str, Any]) -> str:
     Returns:
         The HTML fragment: one ``<div class="cqc-tree">`` with a scoped ``<style>`` block.
     """
+    # The metadata is reached as ``ds.metadata``, so it is drawn as the dataset's first child.
+    metadata = description.get("metadata")
+    if metadata is not None:
+        description = {**description, "children": [metadata, *(description["children"] or [])]}
     facts = []
     if description.get("version") is not None:
         facts.append(f"Contract version {_esc(description['version'])}")
@@ -652,7 +650,5 @@ def to_html(description: dict[str, Any]) -> str:
     if best_effort:
         facts.append(f'<span class="cqc-absent">loaded as best effort: {_esc(best_effort)}</span>')
     head = f'<div class="cqc-head cqc-muted">{"; ".join(facts)}</div>' if facts else ""
-    metadata = description.get("metadata")
-    block = "" if metadata is None else f'<div class="cqc-metadata">{_node(metadata, "ds", "")}</div>'
     tree = _node(description, "ds", "", root=True)
-    return f'<div class="cqc-tree"><style>{_CSS}</style>{head}{block}{tree}</div>'
+    return f'<div class="cqc-tree"><style>{_CSS}</style>{head}{tree}</div>'
