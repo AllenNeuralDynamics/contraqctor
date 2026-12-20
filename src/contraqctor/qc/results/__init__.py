@@ -1,4 +1,4 @@
-"""Self-describing QC results format: models, JSON Schema, constants, output inference, stream references and codecs."""
+"""Self-describing QC results format: models, JSON Schema, constants, output inference, stream references, codecs and the writer."""
 
 from ._codecs import (
     Codec,
@@ -25,6 +25,7 @@ from ._model import (
     json_schema,
 )
 from ._stream import primary_stream, stream_ref
+from ._writer import to_results_file, write_results
 
 __all__ = [
     "ASSETS_FOLDER",
@@ -50,4 +51,6 @@ __all__ = [
     "json_schema",
     "primary_stream",
     "stream_ref",
+    "to_results_file",
+    "write_results",
 ]
