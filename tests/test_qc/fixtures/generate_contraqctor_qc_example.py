@@ -6,7 +6,9 @@ Run from the repository root to refresh the committed example:
 
 It writes ``tests/test_qc/fixtures/contraqctor_qc_example/``: one suite with a passing test
 (metrics), a failing test (a table), a warning, a skip, an error and a figure artifact, run on a
-small dataset with session and rig metadata.
+small dataset with session and rig metadata; a camera suite run on each instance of a dynamic
+collection (``FaceCamera`` and ``SideCamera``, so the key ends in ``[*]``); and a suite that
+checks no stream (``stream: null``).
 """
 
 import dataclasses
@@ -25,6 +27,7 @@ import matplotlib.pyplot as plt
 
 from contraqctor.contract import Dataset, JsonMetadata
 from contraqctor.contract.json import Json
+from contraqctor.contract.mux import MapFromPaths
 from contraqctor.qc._context_extensions import ContextExportableObj
 from contraqctor.qc.base import Runner, Suite
 from contraqctor.qc.results import RESULTS_FOLDER, MetricSpec, write_results
@@ -48,6 +51,7 @@ class ExampleDataset(Dataset):
     version = "1.0.0"
     metadata = JsonMetadata("behavior/Logs", session_path="session_input.json", rig_path="rig_input.json")
     events = Json("behavior/events.json")
+    cameras = MapFromPaths("behavior/cameras", factory=Json, include=["*.json"])
 
 
 class EventsQc(Suite):
@@ -100,6 +104,33 @@ class EventsQc(Suite):
         return self.pass_test(None, "Plot created.", context=ContextExportableObj.as_context(fig))
 
 
+class CameraQc(Suite):
+    """Checks of one camera."""
+
+    __module__ = "example.qc"
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def test_frame_rate(self):
+        """The camera frame rate is within the expected range."""
+        return self.pass_test(
+            {"frame_rate_hz": 60.0},
+            "Frame rate is nominal.",
+            metric_specs={"frame_rate_hz": MetricSpec(unit="Hz", min=59.0, max=61.0)},
+        )
+
+
+class SessionQc(Suite):
+    """Checks of the session as a whole; it checks no stream."""
+
+    __module__ = "example.qc"
+
+    def test_session_duration(self):
+        """The session lasted long enough."""
+        return self.pass_test({"duration_s": 3600.0}, "Session duration is nominal.")
+
+
 def _strip_paths(traceback: str | None) -> str | None:
     """Keep only the file names in a traceback so the example does not depend on the machine."""
     if traceback is None:
@@ -123,8 +154,16 @@ def generate(folder: Path) -> Path:
         (logs / "session_input.json").write_text(json.dumps(SESSION), encoding="utf-8")
         (logs / "rig_input.json").write_text(json.dumps(RIG), encoding="utf-8")
         (root / "behavior" / "events.json").write_text(json.dumps({"events": []}), encoding="utf-8")
+        cameras = root / "behavior" / "cameras"
+        cameras.mkdir()
+        for camera in ("FaceCamera", "SideCamera"):
+            (cameras / f"{camera}.json").write_text(json.dumps({"frames": []}), encoding="utf-8")
         dataset = ExampleDataset(root)
-        results = Runner().add_suite(EventsQc(dataset.events), "Behavior").run_all()
+        runner = Runner().add_suite(EventsQc(dataset.events), "Behavior")
+        for camera in dataset.cameras:
+            runner.add_suite(CameraQc(camera), "Cameras")
+        runner.add_suite(SessionQc(), "Session")
+        results = runner.run_all()
         results = {
             group: [dataclasses.replace(r, traceback=_strip_paths(r.traceback)) for r in items]
             for group, items in results.items()

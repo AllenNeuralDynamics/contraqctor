@@ -310,6 +310,20 @@ def test_example_fixture_regenerates(tmp_path):
             assert (FIXTURES / "contraqctor_qc_example" / artifact.path).is_file()
 
 
+def test_example_fixture_covers_instances_and_no_stream():
+    committed = _load(FIXTURES / "contraqctor_qc_example")
+    instanced = [entry for entry in committed.results if entry.stream is not None and entry.stream.instance]
+    assert sorted(entry.stream.instance[0] for entry in instanced) == ["FaceCamera", "SideCamera"]
+    assert len({entry.key for entry in instanced}) == 1
+    assert all(entry.key.endswith("[*]") for entry in instanced)
+    assert any(entry.stream is None for entry in committed.results)
+
+
+def test_example_fixture_has_no_machine_paths():
+    text = (FIXTURES / "contraqctor_qc_example" / RESULTS_FILE).read_text(encoding="utf-8")
+    assert not re.search(r"[A-Za-z]:\\\\|/home/|/Users/|/tmp/|\\\\Users\\\\|Temp", text)
+
+
 class _RaisingMetadata:
     @property
     def session(self):
