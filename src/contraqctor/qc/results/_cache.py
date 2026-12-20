@@ -45,6 +45,9 @@ CACHE_FORMAT_VERSION = 1
 MANIFEST_FILE = "manifest.json"
 RETIRE_AFTER = datetime.timedelta(hours=24)
 TABLES = ("sessions", "results", "metrics")
+# Rows per Parquet row group. Parts are sorted by session_id, so each row group covers a narrow range of sessions
+# and a reader that filters on session_id (over HTTP range requests) skips the row groups that cannot match.
+ROW_GROUP_SIZE = 20_000
 
 _STRING, _INT32, _FLOAT64, _TIMESTAMP = "string", "int32", "float64", "timestamp"
 
@@ -321,7 +324,10 @@ def _resolve(root: t.Any, relative: str) -> t.Any:
 
 
 def _write_part(root: t.Any, table_name: str, stem: str, table: t.Any) -> str:
-    """Write a Parquet part of a table.
+    """Write a Parquet part of a table, sorted by ``session_id`` in row groups of ``ROW_GROUP_SIZE`` rows.
+
+    Sorting keeps the rows of a session together, so the row group statistics let a reader
+    that filters on ``session_id`` skip the row groups that cannot hold it.
 
     Args:
         root: The cache folder.
@@ -334,7 +340,8 @@ def _write_part(root: t.Any, table_name: str, stem: str, table: t.Any) -> str:
     """
     pa, pq, _ = _pyarrow()
     buffer = pa.BufferOutputStream()
-    pq.write_table(table, buffer)
+    table = table.sort_by([("session_id", "ascending"), ("run_id", "ascending")])
+    pq.write_table(table, buffer, row_group_size=ROW_GROUP_SIZE)
     folder = root / table_name
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{stem}.parquet").write_bytes(buffer.getvalue().to_pybytes())

@@ -204,6 +204,30 @@ def test_compact_drops_duplicate_runs(tmp_path):
     assert _read_table(tmp_path, "results").num_rows == 2
 
 
+def test_compact_writes_parts_sorted_by_session_in_row_groups(tmp_path, monkeypatch):
+    cache_module = importlib.import_module("contraqctor.qc.results._cache")
+    monkeypatch.setattr(cache_module, "ROW_GROUP_SIZE", 4)
+    sessions = [f"s{i:02d}" for i in range(12)]
+    append_to_cache(tmp_path, [(_results_file(T0), s, f"a-{s}", "loc") for s in sessions[::2]])
+    append_to_cache(tmp_path, [(_results_file(T1), s, f"a-{s}", "loc") for s in reversed(sessions)])
+    compact_cache(tmp_path)
+    for table in TABLES:
+        (part,) = read_manifest(tmp_path)["tables"][table]
+        parquet = pq.ParquetFile(tmp_path / part)
+        assert parquet.metadata.num_row_groups > 1
+        assert all(parquet.metadata.row_group(i).num_rows <= 4 for i in range(parquet.metadata.num_row_groups))
+        ids = parquet.read().column("session_id").to_pylist()
+        assert ids == sorted(ids)
+        assert set(ids) == set(sessions)
+
+
+def test_appended_parts_are_sorted_by_session(tmp_path):
+    append_to_cache(tmp_path, [(_results_file(T0), s, "a", "loc") for s in ("s3", "s1", "s2")])
+    for table in TABLES:
+        ids = _read_table(tmp_path, table).column("session_id").to_pylist()
+        assert ids == sorted(ids)
+
+
 def _write_folder(parent: Path, results: ResultsFile) -> Path:
     root = parent / RESULTS_FOLDER
     root.mkdir(parents=True)
