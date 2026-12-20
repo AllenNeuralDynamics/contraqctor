@@ -1,5 +1,13 @@
-"""Self-describing QC results format: models, JSON Schema, constants, output inference and stream references."""
+"""Self-describing QC results format: models, JSON Schema, constants, output inference, stream references and codecs."""
 
+from ._codecs import (
+    Codec,
+    CodecRegistry,
+    MatplotlibPngCodec,
+    NumpyImagePngCodec,
+    PilPngCodec,
+    default_registry,
+)
 from ._infer import Outputs, infer_outputs
 from ._model import (
     ASSETS_FOLDER,
@@ -24,14 +32,20 @@ __all__ = [
     "RESULTS_FILE",
     "RESULTS_FOLDER",
     "Artifact",
+    "Codec",
+    "CodecRegistry",
     "ContractRef",
     "ErrorInfo",
+    "MatplotlibPngCodec",
     "MetricSpec",
+    "NumpyImagePngCodec",
     "Outputs",
+    "PilPngCodec",
     "ResultEntry",
     "ResultsFile",
     "StreamRef",
     "Summary",
+    "default_registry",
     "infer_outputs",
     "json_schema",
     "primary_stream",
