@@ -1,0 +1,127 @@
+# QC results format
+
+A QC run can be saved as a `contraqctor_qc` folder. The folder can be read back, rendered as an HTML report, collected with other sessions into a Parquet cache, and exported to AIND's `quality_control.json`. The functions are in `contraqctor.qc.results` and `contraqctor.qc.export`.
+
+## Folder layout
+
+```
+<session folder>/
+  contraqctor_qc/
+    results.json
+    assets/
+      Behavior.test_event_plot.asset.png
+      ...
+```
+
+- `results.json` holds one `ResultsFile`: `format_version` (currently `1`), `created` (UTC), `contraqctor_version`, `contract` (name and version), `session` and `rig` metadata, a `summary` with the number of results per status, and `results`.
+- Each entry in `results` records the `group`, `suite`, `test`, the `stream` it checked (`path` and dynamic collection `instance`), the `status` (`passed`, `failed`, `warning`, `skipped` or `error`), the `message` and `description`, scalar `metrics` with optional `metric_specs` (unit, min, max), `tables`, `artifacts`, other JSON `data`, and `error` details.
+- `assets/` holds the artifacts the tests produced, such as figures. Each artifact in `results.json` gives its `path` relative to `contraqctor_qc/`, its `codec` and its `media_type`.
+
+Each result has a `key`, `"{suite}.{test} @ {location}"`. The location is the stream path, with `[*]` added for instances of a dynamic collection. The key identifies the same check across sessions.
+
+`contraqctor.qc.results.json_schema()` returns the JSON Schema of `results.json`.
+
+## Writing
+
+`write_results` takes the output of `Runner.run_all` (or a flat list of results) and a parent folder, and returns the `contraqctor_qc` folder it wrote:
+
+```python
+from contraqctor.qc import Runner
+from contraqctor.qc.results import write_results
+
+runner = Runner()
+runner.add_suite(MySuite(dataset), group="Behavior")
+results = runner.run_all()
+
+qc_folder = write_results(results, "path/to/session", dataset=dataset)
+```
+
+Passing `dataset` records the contract, session and rig. An existing `assets` folder is deleted before the new artifacts are written. The folder can also be a pathlib-like object such as a `UPath`.
+
+## Reading
+
+```python
+from contraqctor.qc.results import load_artifact, read_results
+
+results = read_results("path/to/session")  # the contraqctor_qc folder or its parent
+for entry in results.results:
+    print(entry.key, entry.status, entry.metrics)
+
+figure = load_artifact("path/to/session", results.results[0].artifacts[0])
+```
+
+`read_results` raises `ValueError` when the file has a `format_version` it does not support.
+
+## HTML report
+
+```python
+from contraqctor.qc.results import render_report
+
+render_report("path/to/session", "report.html", title="Session QC")
+```
+
+The report is one self-contained HTML file. A custom `results_report.html` template can be passed with `template_dir`.
+
+## Parquet cache
+
+The cache collects the results of many sessions into Parquet tables. It needs pyarrow:
+
+```
+pip install contraqctor[cache]
+```
+
+```python
+from contraqctor.qc.results import build_cache, compact_cache, read_manifest
+
+build_cache(["sessions/s1", "sessions/s2"], "qc_cache")
+compact_cache("qc_cache")  # optional: merge parts, keep the latest run of each session
+manifest = read_manifest("qc_cache")
+```
+
+The cache folder holds a `manifest.json` and one folder per table with Parquet part files. The manifest has `format_version`, `updated`, and `tables`, which lists the part files of each table relative to the cache folder. Read only the parts the manifest lists. `append_to_cache` adds parts and `compact_cache` merges them, and both write the parts before the manifest.
+
+`build_cache` takes the asset name from the name of the folder that holds `contraqctor_qc`. The session id is the `session_name` from the session metadata, or the asset name when there is none. A run is identified by `run_id = "{session_id}@{created}"`.
+
+| Table | Columns |
+| --- | --- |
+| `sessions` | `run_id`, `session_id`, `asset_name`, `location`, `created`, `contract_name`, `contract_version`, `contraqctor_version`, `passed`, `failed`, `warning`, `skipped`, `error`, `subject_id`, `session_name`, `session_date`, `rig_name`, `computer_name` |
+| `results` | `run_id`, `session_id`, `key`, `group`, `suite`, `test`, `stream_path`, `instance`, `status`, `message`, `artifact_count` |
+| `metrics` | `run_id`, `session_id`, `key`, `instance`, `name`, `value`, `unit`, `min`, `max` |
+
+For example, to load the metrics table with pandas:
+
+```python
+import pandas as pd
+
+parts = [f"qc_cache/{part}" for part in read_manifest("qc_cache")["tables"]["metrics"]]
+metrics = pd.concat(pd.read_parquet(part) for part in parts)
+```
+
+## AIND quality_control.json
+
+`contraqctor.qc.export` converts a `ResultsFile` to AIND's `quality_control.json` (aind-data-schema 2.x, schema version `2.4.2`). contraqctor does not depend on aind-data-schema. The caller passes the modality as a dict.
+
+```python
+from contraqctor.qc.export import write_quality_control
+from contraqctor.qc.results import read_results
+
+write_quality_control(
+    read_results("path/to/session"),
+    "path/to/session/quality_control.json",
+    modality={"name": "Behavior", "abbreviation": "behavior"},
+)
+```
+
+The mapping is:
+
+- Each result that is not skipped becomes one metric. Its `name` is the result key. For dynamic collection instances, `[*]` is replaced by the instance names, for example `[FaceCamera]`.
+- `value` is the result's `metrics`, or `{"status": <status>}` when the result has none.
+- `passed` and `warning` map to `Pass`, and `failed` and `error` map to `Fail`. Warnings also get the tag `contraqctor_status: warning`.
+- Tags carry `group` and `suite`. `default_grouping` is `["group"]`.
+- `reference` is the path of the first artifact. `stage` is `Raw data`. Every status has `evaluator` (default `contraqctor`) and `timestamp` set to the time the results were written.
+
+To validate the output against aind-data-schema without adding it to your environment:
+
+```
+uv run --with "aind-data-schema>=2.9,<3" python -c "import json; from aind_data_schema.core.quality_control import QualityControl; QualityControl.model_validate(json.load(open('quality_control.json'))); print('ok')"
+```
