@@ -1,5 +1,13 @@
-"""Self-describing QC results format: models, JSON Schema, constants, output inference, stream references, codecs, the writer, the reader and the HTML report."""
+"""Self-describing QC results format: models, JSON Schema, constants, output inference, stream references, codecs, the writer, the reader, the HTML report and the Parquet cache."""
 
+from ._cache import (
+    CACHE_FORMAT_VERSION,
+    append_to_cache,
+    build_cache,
+    cache_rows,
+    compact_cache,
+    read_manifest,
+)
 from ._codecs import (
     Codec,
     CodecRegistry,
@@ -31,6 +39,7 @@ from ._writer import to_results_file, write_results
 
 __all__ = [
     "ASSETS_FOLDER",
+    "CACHE_FORMAT_VERSION",
     "FORMAT_VERSION",
     "RESULTS_FILE",
     "RESULTS_FOLDER",
@@ -48,12 +57,17 @@ __all__ = [
     "ResultsFile",
     "StreamRef",
     "Summary",
+    "append_to_cache",
     "artifact_bytes",
+    "build_cache",
+    "cache_rows",
+    "compact_cache",
     "default_registry",
     "infer_outputs",
     "json_schema",
     "load_artifact",
     "primary_stream",
+    "read_manifest",
     "read_results",
     "render_report",
     "stream_ref",
