@@ -17,7 +17,7 @@ A QC run can be saved as a `contraqctor_qc` folder. The folder can be read back,
 - Each entry in `results` records the `group`, `suite`, `test`, the `stream` it checked (`path` and dynamic collection `instance`), the `status` (`passed`, `failed`, `warning`, `skipped` or `error`), the `message` and `description`, scalar `metrics` with optional `metric_specs` (unit, min, max), `tables`, `artifacts`, other JSON `data`, and `error` details.
 - `assets/` holds the artifacts the tests produced, such as figures. Each artifact in `results.json` gives its `path` relative to `contraqctor_qc/`, its `codec` and its `media_type`.
 
-Each result has a `key`, `"{suite}.{test} @ {location}"`. The location is the stream path, with `[*]` added for instances of a dynamic collection. The key identifies the same check across sessions. It is stored in `results.json` as each result's `key`. On reading, the stored value is ignored and the key is recomputed from the other fields.
+Each result has a `key`, `"{SuiteClassName}.{test} @ {path}"`. `SuiteClassName` is the suite's short name, the last part of the stored `suite` (for example `EventsQc` for `example.qc.EventsQc`). `path` is the stream path joined by `.`, with `[*]` added for instances of a dynamic collection, for example `CameraQc.test_frame_rate @ cameras[*]`. A result that checks no stream uses its group instead (`ungrouped` when it has none). The key identifies the same check across sessions. It is stored in `results.json` as each result's `key`. On reading, the stored value is ignored and the key is recomputed from the other fields.
 
 `contraqctor.qc.results.json_schema()` returns the JSON Schema of `results.json`.
 
@@ -61,6 +61,11 @@ render_report("path/to/session", "report.html", title="Session QC")
 ```
 
 The report is one self-contained HTML file. A custom `results_report.html` template can be passed with `template_dir`.
+
+### Breaking changes
+
+- The old `report.html` template was removed; reports, including those of `HtmlReporter`, are rendered from `results_report.html`. A `template_dir` that holds only a custom `report.html` now raises `FileNotFoundError`. Rename and adapt the template to `results_report.html`.
+- `HtmlReporter`'s `serializer=` argument is deprecated and ignored. Artifacts are encoded by codecs; passing it emits a `DeprecationWarning`.
 
 ## Parquet cache
 
