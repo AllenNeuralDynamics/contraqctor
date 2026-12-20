@@ -197,6 +197,8 @@ class HarpSniffDetectorTestSuite(HarpDeviceTypeTestSuite):
         middle_time = (t_uniform[0] + t_uniform[-1]) / 2
         axes[0].set_xlim(middle_time - 30 / 2, middle_time + 30 / 2)
 
+        context = ContextExportableObj.as_context(fig)
+
         if len(peaks) >= 2:
             ipi = np.diff(peaks) * dt
             breathing_rate = 1.0 / np.mean(ipi)
@@ -223,7 +225,6 @@ class HarpSniffDetectorTestSuite(HarpDeviceTypeTestSuite):
 
             fig.tight_layout()
 
-            context = ContextExportableObj.as_context(fig)
             context.update(metrics)
             min_max_breathing_rate = (2, 10)  # in Hz
             if min_max_breathing_rate[0] <= breathing_rate <= min_max_breathing_rate[1]:

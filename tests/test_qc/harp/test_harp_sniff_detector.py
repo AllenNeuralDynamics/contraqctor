@@ -229,3 +229,14 @@ class TestHarpSniffDetectorTestSuite:
         result = suite.test_physiological_relevance()
         assert isinstance(result.context["asset"].asset, Figure)
         assert plt.get_fignums() == []
+
+    def test_physiological_relevance_too_few_peaks(self, mock_sniff_device):
+        """A flat signal has no peaks and must produce a clean failed result."""
+        reg = mock_sniff_device["RawVoltage"]
+        reg.data["value"] = 0.0
+        suite = HarpSniffDetectorTestSuite(mock_sniff_device)
+        suite.setup_suite()
+        result = suite.test_physiological_relevance()
+        assert result.status == Status.FAILED
+        assert "Failed to detect sufficient peaks" in result.message
+        assert result.result == {"num_peaks": 0}
