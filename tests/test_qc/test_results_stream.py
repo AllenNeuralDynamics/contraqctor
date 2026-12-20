@@ -79,3 +79,9 @@ def test_root_dynamic_collection_cuts_at_root(tmp_path):
     (tmp_path / "x.txt").write_text("x")
     m = MapFromPaths(tmp_path, factory=SimpleDataStream, include=["*.txt"], name="many")
     assert stream_ref(Holds(m["x"])) == StreamRef(path=["many"], instance=["x"])
+
+
+def test_dynamic_child_keeps_raw_name(ds, tmp_path):
+    (tmp_path / "things" / "FooBar.txt").write_text("f")
+    ds = Root(tmp_path)
+    assert stream_ref(Holds(ds.things["FooBar"])) == StreamRef(path=["things"], instance=["FooBar"])

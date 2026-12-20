@@ -49,8 +49,9 @@ def stream_ref(suite: "Suite") -> StreamRef | None:
     """Return the contract path of the stream a suite checks.
 
     Names run from the dataset root down to the stream. They are cut at the first
-    child of a dynamic collection: names up to and including the dynamic collection
-    form ``path``, the rest form ``instance``.
+    child of a dynamic collection: attribute names up to and including the dynamic
+    collection form ``path``; the raw names of the nodes below it, the keys used to
+    index it (``ds["FaceCamera"]``), form ``instance``.
 
     Args:
         suite: The QC suite.
@@ -73,7 +74,8 @@ def stream_ref(suite: "Suite") -> StreamRef | None:
     names = [_attribute_name(n) for n in nodes]
     for i, n in enumerate(nodes):
         if isinstance(n.parent, DynamicCollection):
+            instance = [m.name for m in nodes[i:]]
             if i == 0:
-                return StreamRef(path=[_attribute_name(chain[0])], instance=names)
-            return StreamRef(path=names[:i], instance=names[i:])
+                return StreamRef(path=[_attribute_name(chain[0])], instance=instance)
+            return StreamRef(path=names[:i], instance=instance)
     return StreamRef(path=names)
