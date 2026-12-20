@@ -115,6 +115,24 @@ def test_round_trip():
     assert restored.format_version == 1
 
 
+def test_key_is_serialized():
+    """Each result's key is written to the JSON."""
+    dumped = json.loads(_results_file().model_dump_json())
+    assert [entry["key"] for entry in dumped["results"]] == [
+        "HarpLicketySplitTestSuite.test_lick_duration @ behavior.harp_lickometer",
+        "HarpLicketySplitTestSuite.test_lick_duration @ ungrouped",
+    ]
+
+
+def test_input_key_is_ignored():
+    """A key in the input is ignored; the key is recomputed from the other fields."""
+    raw = json.loads(_results_file().model_dump_json())
+    raw["results"][0]["key"] = "something else"
+    restored = ResultsFile.model_validate(raw)
+    assert restored == _results_file()
+    assert restored.results[0].key == "HarpLicketySplitTestSuite.test_lick_duration @ behavior.harp_lickometer"
+
+
 def test_created_must_be_timezone_aware():
     """A naive creation datetime is rejected."""
     with pytest.raises(ValidationError):
@@ -132,4 +150,7 @@ def test_created_is_normalized_to_utc():
 def test_committed_schema_is_current():
     """The shipped results.schema.json matches the models."""
     text = resources.files("contraqctor.qc.results").joinpath("results.schema.json").read_text(encoding="utf-8")
-    assert json.loads(text) == json_schema()
+    schema = json.loads(text)
+    assert schema == json_schema()
+    assert "key" in schema["$defs"]["ResultEntry"]["properties"]
+    assert "key" in schema["$defs"]["ResultEntry"]["required"]

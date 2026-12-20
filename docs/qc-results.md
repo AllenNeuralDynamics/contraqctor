@@ -17,7 +17,7 @@ A QC run can be saved as a `contraqctor_qc` folder. The folder can be read back,
 - Each entry in `results` records the `group`, `suite`, `test`, the `stream` it checked (`path` and dynamic collection `instance`), the `status` (`passed`, `failed`, `warning`, `skipped` or `error`), the `message` and `description`, scalar `metrics` with optional `metric_specs` (unit, min, max), `tables`, `artifacts`, other JSON `data`, and `error` details.
 - `assets/` holds the artifacts the tests produced, such as figures. Each artifact in `results.json` gives its `path` relative to `contraqctor_qc/`, its `codec` and its `media_type`.
 
-Each result has a `key`, `"{suite}.{test} @ {location}"`. The location is the stream path, with `[*]` added for instances of a dynamic collection. The key identifies the same check across sessions.
+Each result has a `key`, `"{suite}.{test} @ {location}"`. The location is the stream path, with `[*]` added for instances of a dynamic collection. The key identifies the same check across sessions. It is stored in `results.json` as each result's `key`. On reading, the stored value is ignored and the key is recomputed from the other fields.
 
 `contraqctor.qc.results.json_schema()` returns the JSON Schema of `results.json`.
 
@@ -117,7 +117,7 @@ The mapping is:
 - Each result that is not skipped becomes one metric. Its `name` is the result key. For dynamic collection instances, `[*]` is replaced by the instance names, for example `[FaceCamera]`.
 - `value` is the result's `metrics`, or `{"status": <status>}` when the result has none.
 - `passed` and `warning` map to `Pass`, and `failed` and `error` map to `Fail`. Warnings also get the tag `contraqctor_status: warning`.
-- Tags carry `group` and `suite`. `default_grouping` is `["group"]`.
+- Tags carry `group` and `suite`. A result with no group is tagged `group: "ungrouped"`. `default_grouping` is `["group"]`.
 - `reference` is the path of the first artifact. `stage` is `Raw data`. Every status has `evaluator` (default `contraqctor`) and `timestamp` set to the time the results were written.
 
 To validate the output against aind-data-schema without adding it to your environment:

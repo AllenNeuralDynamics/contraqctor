@@ -257,6 +257,12 @@
             }
           ],
           "default": null
+        },
+        "key": {
+          "description": "Key identifying the result across sessions: '{suite short name}.{test} @ {location}'. Computed from the other fields; ignored on input.",
+          "readOnly": true,
+          "title": "Key",
+          "type": "string"
         }
       },
       "required": [
@@ -266,7 +272,8 @@
         "stream",
         "status",
         "message",
-        "description"
+        "description",
+        "key"
       ],
       "title": "ResultEntry",
       "type": "object"

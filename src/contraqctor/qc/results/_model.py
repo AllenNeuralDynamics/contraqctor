@@ -8,7 +8,7 @@ results refer to.
 import datetime
 from typing import Any, Literal
 
-from pydantic import AwareDatetime, BaseModel, field_validator
+from pydantic import AwareDatetime, BaseModel, computed_field, field_validator
 
 FORMAT_VERSION = 1
 RESULTS_FOLDER = "contraqctor_qc"
@@ -108,9 +108,16 @@ class ResultEntry(BaseModel):
     data: Any = None
     error: ErrorInfo | None = None
 
+    @computed_field(
+        description="Key identifying the result across sessions: '{suite short name}.{test} @ {location}'. "
+        "Computed from the other fields; ignored on input."
+    )
     @property
     def key(self) -> str:
         """Key identifying the result across sessions.
+
+        The key is written to ``results.json``; a ``key`` found in the input is ignored
+        and recomputed from the other fields.
 
         The key is ``"{suite short name}.{test} @ {location}"``, where the
         location is the stream path joined by ``.`` (with ``[*]`` appended for
@@ -200,7 +207,10 @@ class ResultsFile(BaseModel):
 def json_schema() -> dict[str, Any]:
     """Return the JSON Schema of a ``results.json`` file.
 
+    The schema is generated in serialization mode, so it describes the file as written,
+    including each result's computed ``key``.
+
     Returns:
         dict[str, Any]: The JSON Schema of :class:`ResultsFile`.
     """
-    return ResultsFile.model_json_schema()
+    return ResultsFile.model_json_schema(mode="serialization")
