@@ -1,5 +1,6 @@
-"""Self-describing QC results format: models, JSON Schema and constants."""
+"""Self-describing QC results format: models, JSON Schema, constants and output inference."""
 
+from ._infer import Outputs, infer_outputs
 from ._model import (
     ASSETS_FOLDER,
     FORMAT_VERSION,
@@ -25,9 +26,11 @@ __all__ = [
     "ContractRef",
     "ErrorInfo",
     "MetricSpec",
+    "Outputs",
     "ResultEntry",
     "ResultsFile",
     "StreamRef",
     "Summary",
+    "infer_outputs",
     "json_schema",
 ]
