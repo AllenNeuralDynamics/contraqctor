@@ -1,4 +1,4 @@
-"""Self-describing QC results format: models, JSON Schema, constants, output inference, stream references, codecs and the writer."""
+"""Self-describing QC results format: models, JSON Schema, constants, output inference, stream references, codecs the writer and the reader."""
 
 from ._codecs import (
     Codec,
@@ -24,6 +24,7 @@ from ._model import (
     Summary,
     json_schema,
 )
+from ._reader import artifact_bytes, load_artifact, read_results
 from ._stream import primary_stream, stream_ref
 from ._writer import to_results_file, write_results
 
@@ -46,10 +47,13 @@ __all__ = [
     "ResultsFile",
     "StreamRef",
     "Summary",
+    "artifact_bytes",
     "default_registry",
     "infer_outputs",
     "json_schema",
+    "load_artifact",
     "primary_stream",
+    "read_results",
     "stream_ref",
     "to_results_file",
     "write_results",
