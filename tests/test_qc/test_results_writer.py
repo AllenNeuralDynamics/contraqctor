@@ -235,3 +235,49 @@ def test_example_fixture_regenerates(tmp_path):
     for entry in committed.results:
         for artifact in entry.artifacts:
             assert (FIXTURES / "contraqctor_qc_example" / artifact.path).is_file()
+
+
+class _RaisingMetadata:
+    @property
+    def session(self):
+        raise RuntimeError("session property failed")
+
+    @property
+    def rig(self):
+        raise RuntimeError("rig property failed")
+
+
+class _RaisingMetadataDataset:
+    version = "0.0.1"
+    metadata = _RaisingMetadata()
+
+
+def test_metadata_property_that_raises_gives_none():
+    out = to_results_file([], dataset=_RaisingMetadataDataset())
+    assert out.contract is not None
+    assert out.session is None and out.rig is None
+
+
+class _RaisingFindCodec(_BrokenCodec):
+    name = "raising-find"
+
+    def can_encode(self, obj):
+        raise RuntimeError("cannot check")
+
+
+def test_codec_whose_can_encode_raises_is_skipped(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING):
+        out = write_results([_asset_result()], tmp_path, registry=CodecRegistry([_RaisingFindCodec()]))
+    (entry,) = _load(out).results
+    assert entry.artifacts == []
+    assert "cannot check" in caplog.text
+
+
+def test_assets_file_is_replaced_by_folder(tmp_path):
+    root = tmp_path / RESULTS_FOLDER
+    root.mkdir()
+    (root / ASSETS_FOLDER).write_bytes(b"not a folder")
+    out = write_results([_asset_result()], tmp_path)
+    assert (out / ASSETS_FOLDER).is_dir()
+    (entry,) = _load(out).results
+    assert (out / entry.artifacts[0].path).is_file()

@@ -98,13 +98,13 @@ def _metadata(dataset: t.Optional["Dataset"], role: str) -> t.Optional[dict[str,
     """
     if dataset is None:
         return None
-    metadata = getattr(dataset, "metadata", None)
-    file = getattr(metadata, role, None) if metadata is not None else None
-    if file is None:
-        return None
     try:
+        metadata = getattr(dataset, "metadata", None)
+        file = getattr(metadata, role, None) if metadata is not None else None
+        if file is None:
+            return None
         raw = file.json
-    except Exception as error:  # a missing or unreadable file means no metadata
+    except Exception as error:  # a missing or unreadable metadata file means no metadata
         logger.debug("Could not read %s metadata: %s", role, error)
         return None
     if role == "session":
@@ -183,7 +183,11 @@ class _AssetWriter:
         Returns:
             The artifact, or None if it was skipped.
         """
-        codec = self._registry.find(obj)
+        try:
+            codec = self._registry.find(obj)
+        except Exception as error:
+            logger.warning("Looking up a codec for artifact %r of %s failed: %s; skipping it.", name, test, error)
+            return None
         if codec is None:
             logger.warning("No codec for artifact %r of %s (%s); skipping it.", name, test, type(obj).__name__)
             return None
@@ -298,11 +302,14 @@ def _as_path(folder: t.Any) -> t.Any:
 
 
 def _remove_tree(path: t.Any) -> None:
-    """Delete a folder and everything in it, using only the pathlib API.
+    """Delete a folder and everything in it, or a file, using only the pathlib API.
 
     Args:
-        path: The folder to delete.
+        path: The folder (or file) to delete.
     """
+    if not path.is_dir():
+        path.unlink()
+        return
     for child in path.iterdir():
         if child.is_dir():
             _remove_tree(child)
