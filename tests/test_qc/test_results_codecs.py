@@ -77,6 +77,32 @@ class TestBuiltinCodecs:
         assert not codec.can_encode(np.zeros((10, 10, 2), dtype=np.uint8))
         assert not codec.can_encode("not an array")
 
+    def test_numpy_rejects_int_out_of_range(self):
+        arr = np.linspace(0, 1000, 100).astype(np.int64).reshape(10, 10)
+        assert not NumpyImagePngCodec().can_encode(arr)
+        assert not isinstance(default_registry().find(arr), NumpyImagePngCodec)
+
+    def test_numpy_rejects_float_above_one(self):
+        arr = np.zeros((10, 10, 3), dtype=np.float64)
+        arr[0, 0, 0] = 2.0
+        assert not NumpyImagePngCodec().can_encode(arr)
+
+    def test_numpy_rejects_non_finite_and_empty(self):
+        arr = np.zeros((10, 10), dtype=np.float32)
+        arr[0, 0] = np.nan
+        assert not NumpyImagePngCodec().can_encode(arr)
+        assert not NumpyImagePngCodec().can_encode(np.zeros((0, 0), dtype=np.float64))
+
+    def test_numpy_float_round_trip(self, tmp_path):
+        arr = np.linspace(0.0, 1.0, 300).reshape(10, 10, 3)
+        codec = NumpyImagePngCodec()
+        assert codec.can_encode(arr)
+        path = tmp_path / "a.png"
+        codec.encode(arr, path)
+        decoded = codec.decode(path)
+        assert decoded.size == (10, 10)
+        assert np.array_equal(np.asarray(decoded), (arr * 255).astype(np.uint8))
+
 
 class _TextCodec(Codec):
     name = "text"

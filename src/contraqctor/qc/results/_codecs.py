@@ -125,15 +125,24 @@ class PilPngCodec(_PngCodec):
 class NumpyImagePngCodec(_PngCodec):
     """Encodes an image-shaped numpy array (HxW, HxWx3 or HxWx4) as PNG.
 
-    Accepts the same arrays as ``NumpyArrayImageSerializer``: non-``uint8`` arrays with a
-    maximum of at most 1.0 are scaled by 255, others are cast to ``uint8``.
+    Only arrays that are valid images are accepted: non-empty, with dtype ``uint8``, or a
+    floating dtype with every value finite and inside [0, 1] (scaled by 255). Anything else
+    is rejected so it is not silently corrupted by a cast to ``uint8``.
     """
 
     name = "numpy-png"
 
     def can_encode(self, obj: t.Any) -> bool:
-        """Return whether ``obj`` is an image-shaped numpy array."""
-        return is_numpy_image(obj)
+        """Return whether ``obj`` is an image-shaped ``uint8`` array or float array in [0, 1]."""
+        if not is_numpy_image(obj) or obj.size == 0:
+            return False
+        import numpy as np
+
+        if obj.dtype == np.uint8:
+            return True
+        if np.issubdtype(obj.dtype, np.floating):
+            return bool(np.all(np.isfinite(obj)) and obj.min() >= 0.0 and obj.max() <= 1.0)
+        return False
 
     def encode(self, obj: t.Any, path: Path) -> None:
         """Convert the array to an image and save it as PNG at ``path``."""
