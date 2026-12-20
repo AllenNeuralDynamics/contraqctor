@@ -2,7 +2,7 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 import pandas as pd
-from matplotlib import pyplot as plt
+from matplotlib.figure import Figure
 from typing_extensions import override
 
 from ...contract.harp import HarpDevice
@@ -112,13 +112,14 @@ class HarpLicketySplitTestSuite(HarpDeviceTypeTestSuite):
             "percent_violations": float(num_violations / len(lick_onsets)) if len(lick_onsets) > 0 else 0.0,
         }
 
-        fig = plt.figure(figsize=(10, 4))
-        plt.hist(inter_lick_intervals, bins=np.arange(0, 0.5, 0.005), color="blue", alpha=0.7)
-        plt.axvline(self.lick_refractory_period, color="red", linestyle="dashed", linewidth=1)
-        plt.title("Inter-Lick Intervals (s)")
-        plt.xlabel("Interval (s)")
-        plt.ylabel("Count")
-        plt.tight_layout()
+        fig = Figure(figsize=(10, 4))
+        ax = fig.add_subplot()
+        ax.hist(inter_lick_intervals, bins=np.arange(0, 0.5, 0.005), color="blue", alpha=0.7)
+        ax.axvline(self.lick_refractory_period, color="red", linestyle="dashed", linewidth=1)
+        ax.set_title("Inter-Lick Intervals (s)")
+        ax.set_xlabel("Interval (s)")
+        ax.set_ylabel("Count")
+        fig.tight_layout()
         context = ContextExportableObj.as_context(fig)
         context.update(metrics)
         if metrics["percent_violations"] > 0.5:
@@ -174,7 +175,7 @@ class HarpLicketySplitTestSuite(HarpDeviceTypeTestSuite):
         lick = lick[first_lick_onset:]
         lick_durations = lick[lick == 0].index - lick[lick == 1].index
 
-        fig = plt.figure(figsize=(10, 4))
+        fig = Figure(figsize=(10, 4))
         short = fig.add_subplot(121)
         short.hist(lick_durations, bins=np.arange(0, 0.2, 0.005), color="blue", alpha=0.7)
         short.axvline(limits[0], color="red", linestyle="dashed", linewidth=1)

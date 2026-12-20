@@ -1,9 +1,9 @@
 import typing as t
 
 import cv2
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.figure import Figure
 
 from ..contract.camera import Camera
 from ._context_extensions import ContextExportableObj
@@ -203,7 +203,8 @@ class CameraTestSuite(Suite):
                 return self.fail_test(None, "Failed to read a frame from the video")
             max_d = 2 ** (frame.dtype.itemsize * 8)
 
-            fig, ax = plt.subplots(2, frame.shape[2], figsize=(15, 7))
+            fig = Figure(figsize=(15, 7))
+            ax = fig.subplots(2, frame.shape[2])
 
             for channel in range(frame.shape[2]):
                 hist = cv2.calcHist([frame], [channel], None, [max_d], [0, max_d])
@@ -238,7 +239,8 @@ class CameraTestSuite(Suite):
 
             lower_bound, upper_bound = self.saturation_bounds
 
-            fig, ax = plt.subplots(1, frame.shape[2], figsize=(15, 5))
+            fig = Figure(figsize=(15, 5))
+            ax = fig.subplots(1, frame.shape[2])
 
             for channel in range(frame.shape[2]):
                 channel_data = frame[:, :, channel]

@@ -1,6 +1,6 @@
 import numpy as np
 import pandas as pd
-from matplotlib import pyplot as plt
+from matplotlib.figure import Figure
 from scipy.interpolate import interp1d
 from scipy.signal import butter, filtfilt, find_peaks, iirnotch
 from typing_extensions import override
@@ -186,7 +186,8 @@ class HarpSniffDetectorTestSuite(HarpDeviceTypeTestSuite):
         peaks, _ = find_peaks(y_filtered, height=0.5 * np.std(y_filtered), prominence=2.5)
 
         # Create the asset and pass it in the context
-        fig, axes = plt.subplots(2, 1, figsize=(10, 8))
+        fig = Figure(figsize=(10, 8))
+        axes = fig.subplots(2, 1)
 
         axes[0].plot(t_uniform, y_uniform, "b-")
         axes[0].plot(t_uniform[peaks], y_uniform[peaks], "ro")

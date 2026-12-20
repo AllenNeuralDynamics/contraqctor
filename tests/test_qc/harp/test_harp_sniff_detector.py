@@ -2,9 +2,11 @@
 
 from unittest.mock import Mock
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib.figure import Figure
 
 from contraqctor.qc.base import Status
 from contraqctor.qc.harp import HarpSniffDetectorTestSuite
@@ -215,3 +217,15 @@ class TestHarpSniffDetectorTestSuite:
         assert "min_clipping" in metrics
         assert "max_clipping" in metrics
         assert "sudden_jumps_ratio" in metrics
+
+    def test_figure_built_without_pyplot(self, mock_sniff_device):
+        """The figure is a plain Figure object and is not registered with pyplot."""
+        # Large 3 Hz oscillation so that enough prominent peaks are detected
+        t = mock_sniff_device["RawVoltage"].data.index
+        mock_sniff_device["RawVoltage"].data["value"] = 10 * np.sin(2 * np.pi * 3 * t.values)
+        suite = HarpSniffDetectorTestSuite(mock_sniff_device)
+        suite.setup_suite()
+        plt.close("all")
+        result = suite.test_physiological_relevance()
+        assert isinstance(result.context["asset"].asset, Figure)
+        assert plt.get_fignums() == []
