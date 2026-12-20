@@ -1,0 +1,405 @@
+{
+  "$defs": {
+    "Artifact": {
+      "description": "A file a result produced, stored in the results folder.\n\nAttributes:\n    name: Name of the artifact within its result.\n    codec: Name of the codec that encoded the artifact.\n    media_type: Media type of the stored file (e.g. ``image/png``).\n    path: Location of the file relative to the results folder, ``/``-separated.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "codec": {
+          "title": "Codec",
+          "type": "string"
+        },
+        "media_type": {
+          "title": "Media Type",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "codec",
+        "media_type",
+        "path"
+      ],
+      "title": "Artifact",
+      "type": "object"
+    },
+    "ContractRef": {
+      "description": "Reference to the data contract the results were computed on.\n\nAttributes:\n    name: Name of the contract.\n    version: Version of the contract, if known.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Version"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "title": "ContractRef",
+      "type": "object"
+    },
+    "ErrorInfo": {
+      "description": "Details of an exception raised while running a test.\n\nAttributes:\n    type: Name of the exception type.\n    message: Exception message.\n    traceback: Formatted traceback, if available.",
+      "properties": {
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "traceback": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Traceback"
+        }
+      },
+      "required": [
+        "type",
+        "message"
+      ],
+      "title": "ErrorInfo",
+      "type": "object"
+    },
+    "MetricSpec": {
+      "description": "Description of a metric: its unit and the range it is expected in.\n\nAttributes:\n    unit: Unit of the metric, if any.\n    min: Lowest expected value, if any.\n    max: Highest expected value, if any.",
+      "properties": {
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min"
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max"
+        }
+      },
+      "title": "MetricSpec",
+      "type": "object"
+    },
+    "ResultEntry": {
+      "description": "The outcome of a single test.\n\nAttributes:\n    group: Group the suite ran in, or ``None`` when ungrouped.\n    suite: Qualified class path of the test suite.\n    test: Name of the test method.\n    stream: Stream the test checked, if known.\n    status: Outcome of the test.\n    message: Message the test reported.\n    description: Description of the test.\n    metrics: Scalar values the test measured, by name.\n    metric_specs: Units and expected ranges of the metrics, by metric name.\n    tables: Tabular values the test produced, as lists of records, by name.\n    artifacts: Files the test produced.\n    data: Any other JSON value the test returned.\n    error: Details of the exception, when the test errored.",
+      "properties": {
+        "group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Group"
+        },
+        "suite": {
+          "title": "Suite",
+          "type": "string"
+        },
+        "test": {
+          "title": "Test",
+          "type": "string"
+        },
+        "stream": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StreamRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "warning",
+            "skipped",
+            "error"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Message"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Description"
+        },
+        "metrics": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "default": {},
+          "title": "Metrics",
+          "type": "object"
+        },
+        "metric_specs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MetricSpec"
+          },
+          "default": {},
+          "title": "Metric Specs",
+          "type": "object"
+        },
+        "tables": {
+          "additionalProperties": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "default": {},
+          "title": "Tables",
+          "type": "object"
+        },
+        "artifacts": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Artifact"
+          },
+          "title": "Artifacts",
+          "type": "array"
+        },
+        "data": {
+          "default": null,
+          "title": "Data"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "group",
+        "suite",
+        "test",
+        "stream",
+        "status",
+        "message",
+        "description"
+      ],
+      "title": "ResultEntry",
+      "type": "object"
+    },
+    "StreamRef": {
+      "description": "Reference to the data stream a result checked.\n\nAttributes:\n    path: Names from the dataset root down to the stream.\n    instance: Keys of the dynamic collection instance the stream belongs to;\n        empty when the stream is not inside a dynamic collection.",
+      "properties": {
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Path",
+          "type": "array"
+        },
+        "instance": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Instance",
+          "type": "array"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "StreamRef",
+      "type": "object"
+    },
+    "Summary": {
+      "description": "Number of results with each status.\n\nAttributes:\n    passed: Number of passed results.\n    failed: Number of failed results.\n    warning: Number of results with a warning.\n    skipped: Number of skipped results.\n    error: Number of errored results.",
+      "properties": {
+        "passed": {
+          "default": 0,
+          "title": "Passed",
+          "type": "integer"
+        },
+        "failed": {
+          "default": 0,
+          "title": "Failed",
+          "type": "integer"
+        },
+        "warning": {
+          "default": 0,
+          "title": "Warning",
+          "type": "integer"
+        },
+        "skipped": {
+          "default": 0,
+          "title": "Skipped",
+          "type": "integer"
+        },
+        "error": {
+          "default": 0,
+          "title": "Error",
+          "type": "integer"
+        }
+      },
+      "title": "Summary",
+      "type": "object"
+    }
+  },
+  "description": "Contents of a ``results.json`` file.\n\nAttributes:\n    format_version: Version of the results format.\n    created: When the results were written; timezone-aware, stored in UTC.\n    contraqctor_version: Version of contraqctor that wrote the results.\n    contract: Data contract the results were computed on, if any.\n    session: Session metadata (base ``Session`` fields), if available.\n    rig: Rig metadata (base ``Rig`` fields), if available.\n    summary: Number of results with each status.\n    results: The test results.",
+  "properties": {
+    "format_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Format Version",
+      "type": "integer"
+    },
+    "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+    },
+    "contraqctor_version": {
+      "title": "Contraqctor Version",
+      "type": "string"
+    },
+    "contract": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ContractRef"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "session": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Session"
+    },
+    "rig": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Rig"
+    },
+    "summary": {
+      "$ref": "#/$defs/Summary"
+    },
+    "results": {
+      "items": {
+        "$ref": "#/$defs/ResultEntry"
+      },
+      "title": "Results",
+      "type": "array"
+    }
+  },
+  "required": [
+    "created",
+    "contraqctor_version",
+    "contract",
+    "session",
+    "rig",
+    "summary",
+    "results"
+  ],
+  "title": "ResultsFile",
+  "type": "object"
+}
