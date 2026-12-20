@@ -121,3 +121,35 @@ def test_empty_result_gives_empty_outputs():
     assert out.metric_specs == {}
     assert out.exportables == {}
     assert out.data is None
+
+
+def test_explicit_table_with_unusual_cells_does_not_raise(caplog):
+    import datetime
+
+    when = datetime.datetime(2026, 12, 19, 12, 0)
+    with caplog.at_level(logging.WARNING):
+        out = infer_outputs(_result(tables={"t": [{"when": when, "items": [1, 2], "n": 3}]}))
+    row = out.tables["t"][0]
+    assert isinstance(row["when"], str)
+    assert isinstance(row["items"], str)
+    assert row["n"] == 3
+    assert any(record.levelno == logging.WARNING for record in caplog.records)
+
+
+def test_explicit_table_that_is_not_a_list_is_skipped(caplog):
+    with caplog.at_level(logging.WARNING):
+        out = infer_outputs(_result(tables={"bad": "not a table", "none": None, "ok": [{"a": 1}]}))
+    assert out.tables == {"ok": [{"a": 1}]}
+    assert any(record.levelno == logging.WARNING for record in caplog.records)
+
+
+def test_context_scalar_of_another_type_is_not_a_duplicate():
+    out = infer_outputs(_result({"flag": True}, context={"flag": 1}))
+    assert out.metrics == {"flag": True}
+    assert out.data == {"context": {"flag": 1}}
+
+
+def test_context_nan_is_not_a_duplicate_of_a_none_metric():
+    out = infer_outputs(_result({"a": float("nan")}, context={"a": float("nan")}))
+    assert out.metrics == {"a": None}
+    assert out.data == {"context": {"a": None}}

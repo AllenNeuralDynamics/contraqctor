@@ -15,6 +15,8 @@ Rules:
   replaced by its ``repr`` with a logged warning.
 * Metrics, tables and metric specs given explicitly on the :class:`Result` win
   over inferred ones with the same key.
+* A table from ``result`` wins over a ``context`` table with the same key; an
+  explicit metric that is not a number or bool becomes ``None`` with a warning.
 """
 
 import dataclasses
@@ -100,7 +102,9 @@ def _to_cell(value: t.Any) -> t.Any:
         return None
     if isinstance(value, str):
         return str(value)
-    return _to_scalar(value)
+    if _is_number(value):
+        return _to_scalar(value)
+    return _repr_with_warning(value)
 
 
 def _to_rows(records: t.Iterable[t.Mapping[str, t.Any]]) -> list[dict[str, t.Any]]:
@@ -122,9 +126,19 @@ def _to_json(value: t.Any) -> t.Any:
         return {str(k): _to_json(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_to_json(v) for v in value]
-    text = repr(value)
+    return _repr_with_warning(value)
+
+
+def _repr_with_warning(value: t.Any) -> str:
+    """Return the ``repr`` of a value that has no JSON form, logging a warning."""
     logger.warning("QC result value of type %s is not JSON-compatible; storing its repr.", type(value).__name__)
-    return text
+    return repr(value)
+
+
+def _is_duplicate(value: t.Any, metric: t.Any) -> bool:
+    """Whether a context scalar repeats a metric: same non-``None`` value and same type."""
+    converted = _to_scalar(value)
+    return converted is not None and type(converted) is type(metric) and converted == metric
 
 
 def _split_result(value: t.Any, metrics: dict[str, Scalar], tables: dict[str, list[dict[str, t.Any]]]) -> t.Any:
@@ -196,7 +210,7 @@ def _split_context(
             exportables[key] = item
         elif _is_records(item):
             tables.setdefault(key, _to_rows(item))
-        elif not (_is_number(item) and metrics.get(key, _MISSING) == _to_scalar(item)):
+        elif not (_is_number(item) and _is_duplicate(item, metrics.get(key, _MISSING))):
             rest[key] = _to_json(item)
     return rest or None
 
@@ -218,6 +232,25 @@ def _explicit_metrics(explicit: t.Optional[t.Mapping[str, t.Any]]) -> dict[str, 
     return metrics
 
 
+def _explicit_tables(explicit: t.Optional[t.Mapping[str, t.Any]]) -> dict[str, list[dict[str, t.Any]]]:
+    """Convert tables given explicitly on a result to rows of plain Python values.
+
+    Args:
+        explicit: The tables given on the result, if any.
+
+    Returns:
+        dict[str, list[dict[str, Any]]]: The tables; values that are not lists of
+        dictionaries are skipped with a warning.
+    """
+    tables: dict[str, list[dict[str, t.Any]]] = {}
+    for key, rows in (explicit or {}).items():
+        if not (isinstance(rows, list) and all(isinstance(row, dict) for row in rows)):
+            logger.warning("Explicit table %r is not a list of dictionaries; skipping it.", key)
+            continue
+        tables[str(key)] = _to_rows(rows)
+    return tables
+
+
 def infer_outputs(result: "Result") -> Outputs:
     """Work out the metrics, tables, data and exportables of a QC result.
 
@@ -234,7 +267,7 @@ def infer_outputs(result: "Result") -> Outputs:
     result_data = _split_result(result.result, metrics, tables)
     metrics.update(_explicit_metrics(result.metrics))
     context_data = _split_context(result.context, metrics, tables, exportables)
-    tables.update({str(k): _to_rows(v) for k, v in (result.tables or {}).items()})
+    tables.update(_explicit_tables(result.tables))
 
     data = {k: v for k, v in (("result", result_data), ("context", context_data)) if v is not None}
     return Outputs(
