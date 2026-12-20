@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+         color: #333; background: #fff; margin: 0; padding: 24px; line-height: 1.45; font-size: 14px; }
+  main { max-width: 1200px; margin: 0 auto; }
+  h1 { font-size: 1.6em; margin: 0 0 6px; color: #2c3e50; }
+  h2 { font-size: 1.25em; margin: 28px 0 10px; color: #34495e; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
+  h3 { font-size: 1.1em; margin: 18px 0 6px; color: #34495e; cursor: pointer; }
+  h4 { font-size: 1em; margin: 10px 0 4px; font-weight: 600; cursor: pointer; }
+  .meta { color: #666; margin: 2px 0; }
+  .meta span + span::before { content: " · "; color: #aaa; }
+  .meta b { font-weight: 600; color: #333; }
+  .counts { margin: 12px 0; }
+  .counts span { margin-right: 18px; }
+  .counts b { font-size: 1.15em; }
+  .suite-path { color: #888; font-weight: normal; font-size: 0.85em; }
+  table { border-collapse: collapse; width: 100%; }
+  table.results > tbody > tr.tree-test-item > td { border-top: 1px solid #e5e5e5; padding: 4px 8px; vertical-align: top; }
+  table.results > tbody > tr.tree-test-item.has-details { cursor: pointer; }
+  table.results th { text-align: left; font-weight: 600; padding: 4px 8px; border-bottom: 1px solid #ccc; }
+  td.status { width: 6em; font-weight: 600; }
+  td.test { width: 30%; font-family: Consolas, Menlo, monospace; }
+  tr.details > td { padding: 2px 8px 12px 8px; }
+  .details-body { padding-left: 10px; border-left: 3px solid #eee; }
+  .details-body p { margin: 4px 0; }
+  .label { color: #666; }
+  table.inner { width: auto; margin: 4px 0 8px; }
+  table.inner th, table.inner td { border: 1px solid #e0e0e0; padding: 2px 8px; text-align: left; }
+  table.inner th { background: #f7f7f7; }
+  pre { background: #f7f7f7; padding: 8px; overflow-x: auto; margin: 4px 0; font-size: 12px; }
+  img { max-width: 100%; display: block; margin: 4px 0 8px; border: 1px solid #eee; }
+  .collapsed > .tree-body, tr.details.collapsed { display: none; }
+  .status-passed { color: #27ae60; }
+  .status-failed { color: #e74c3c; }
+  .status-error { color: #9b59b6; }
+  .status-skipped { color: #b7950b; }
+  .status-warning { color: #e67e22; }
+</style>
+<script>
+  function toggleGroup(header) { header.parentElement.classList.toggle("collapsed"); }
+  function toggleSuite(header) { header.parentElement.classList.toggle("collapsed"); }
+  function toggleTest(row) { row.nextElementSibling.classList.toggle("collapsed"); }
+</script>
+</head>
+<body>
+<main>
+<h1>{{ title }}</h1>
+{% if identity %}
+<p class="meta">{% for label, value in identity %}<span><b>{{ label }}</b> {{ value }}</span>{% endfor %}</p>
+{% endif %}
+<p class="meta">
+  {% if results_file.contract %}<span>{{ results_file.contract.name }}{% if results_file.contract.version %} {{ results_file.contract.version }}{% endif %}</span>{% endif %}
+  <span>written {{ results_file.created.strftime("%Y-%m-%d %H:%M:%S UTC") }}</span>
+  <span>contraqctor v{{ results_file.contraqctor_version }}</span>
+</p>
+<p class="counts">
+  <span><b>{{ total }}</b> total</span>
+  {% for status, count in summary %}<span class="status-{{ status }}"><b>{{ count }}</b> {{ status }}</span>{% endfor %}
+</p>
+
+<h2>Test Results</h2>
+{% for group in groups %}
+<section class="tree-group">
+  <h3 onclick="toggleGroup(this)">{{ group.name }}
+    <span class="suite-path">{% for status, count in group.counts.items() if count %}<span class="status-{{ status }}">{{ count }} {{ status }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</span>
+  </h3>
+  <div class="tree-body">
+  {% for suite in group.suites %}
+  <div class="tree-suite">
+    <h4 onclick="toggleSuite(this)">{{ suite.name }} <span class="suite-path">{{ suite.path }}</span></h4>
+    <div class="tree-body">
+    <table class="results">
+      <thead><tr><th>Status</th><th>Test</th><th>{% if render_message %}Message{% endif %}</th></tr></thead>
+      <tbody>
+      {% for item in suite.results %}
+      {% set entry = item.entry %}
+      {% set has_details = (render_description and entry.description) or (render_context and (item.metrics or item.tables or item.data)) or item.images or item.files or entry.error %}
+      <tr class="tree-test-item{% if has_details %} has-details{% endif %}"{% if has_details %} onclick="toggleTest(this)"{% endif %}>
+        <td class="status status-{{ entry.status }}">{{ entry.status | upper }}</td>
+        <td class="test">{{ entry.test }}</td>
+        <td>{% if render_message and entry.message %}{{ entry.message }}{% endif %}</td>
+      </tr>
+      {% if has_details %}
+      <tr class="details{% if entry.status in ('passed', 'skipped') %} collapsed{% endif %}">
+        <td></td>
+        <td colspan="2"><div class="details-body">
+          {% if render_description and entry.description %}<p><span class="label">Description:</span> {{ entry.description }}</p>{% endif %}
+          {% if render_context and item.metrics %}
+          <table class="inner">
+            <tr><th>Metric</th><th>Value</th><th>Unit</th><th>Expected</th></tr>
+            {% for metric in item.metrics %}<tr><td>{{ metric.name }}</td><td>{{ metric.value }}</td><td>{{ metric.unit }}</td><td>{{ metric.range }}</td></tr>{% endfor %}
+          </table>
+          {% endif %}
+          {% if render_context %}{% for table in item.tables %}
+          <p class="label">{{ table.name }}</p>
+          <table class="inner">
+            <tr>{% for column in table.columns %}<th>{{ column }}</th>{% endfor %}</tr>
+            {% for row in table.rows %}<tr>{% for column in table.columns %}<td>{{ row.get(column, "") }}</td>{% endfor %}</tr>{% endfor %}
+          </table>
+          {% endfor %}{% endif %}
+          {% for image in item.images %}
+          <p class="label">{{ image.name }}</p>
+          <img src="{{ image.data_uri }}" alt="{{ image.name }}">
+          {% endfor %}
+          {% for file in item.files %}
+          <p><span class="label">{{ file.name }}:</span> {% if file.href %}<a href="{{ file.href }}">{{ file.path }}</a>{% else %}{{ file.path }}{% endif %}</p>
+          {% endfor %}
+          {% if render_context and item.data %}<p class="label">Data</p><pre>{{ item.data }}</pre>{% endif %}
+          {% if entry.error %}
+          <p><span class="label">Error:</span> {{ entry.error.type }}: {{ entry.error.message }}</p>
+          {% if render_traceback and entry.error.traceback %}<pre>{{ entry.error.traceback }}</pre>{% endif %}
+          {% endif %}
+        </div></td>
+      </tr>
+      {% endif %}
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+  {% endfor %}
+  </div>
+</section>
+{% endfor %}
+</main>
+</body>
+</html>
