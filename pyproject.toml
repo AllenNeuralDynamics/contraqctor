@@ -48,8 +48,6 @@ Changelog = "https://github.com/AllenNeuralDynamics/contraqctor/releases"
 
 dev = ['codespell', 'pytest', 'pytest-cov', 'pytest-env', 'ruff', 'interrogate', 'pyright', 'pyarrow>=15']
 
-aind = ['aind-data-schema>=2.9,<3']
-
 docs = [
     'mkdocs',
     'mkdocs-material',

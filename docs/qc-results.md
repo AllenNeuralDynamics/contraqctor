@@ -125,3 +125,11 @@ To validate the output against aind-data-schema without adding it to your enviro
 ```
 uv run --with "aind-data-schema>=2.9,<3" python -c "import json; from aind_data_schema.core.quality_control import QualityControl; QualityControl.model_validate(json.load(open('quality_control.json'))); print('ok')"
 ```
+
+contraqctor's own test of this export validates the output against aind-data-schema. aind-data-schema is not a dependency of contraqctor, so the test is skipped in a normal run. To run it on demand:
+
+```
+uv run --with "aind-data-schema>=2.9,<3" pytest tests/test_qc/test_export_aind.py --no-cov
+```
+
+`--no-cov` turns off the project's coverage threshold, which a single test file does not reach.
