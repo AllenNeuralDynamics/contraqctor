@@ -286,15 +286,30 @@ def to_results_file(
 
 
 def _as_path(folder: t.Any) -> t.Any:
-    """Return ``folder`` as a path: a ``str`` or plain ``os.PathLike`` becomes ``pathlib.Path``.
+    """Return ``folder`` as a path.
+
+    A URL string (one containing ``://``, such as ``s3://bucket/session``) becomes a
+    ``upath.UPath``; any other ``str`` or plain ``os.PathLike`` becomes ``pathlib.Path``.
 
     Args:
         folder: A string, ``os.PathLike`` or pathlib-like object.
 
     Returns:
         The path; pathlib-like objects are returned untouched.
+
+    Raises:
+        ValueError: If ``folder`` is a URL string and ``universal-pathlib`` is not installed.
     """
     if isinstance(folder, str):
+        if "://" in folder:
+            try:
+                from upath import UPath
+            except ImportError as error:
+                raise ValueError(
+                    f"{folder!r} is a URL; install `universal-pathlib` to use it, "
+                    "or pass a path object (for example a `UPath`) instead of a string."
+                ) from error
+            return UPath(folder)
         return Path(folder)
     if hasattr(folder, "mkdir") and hasattr(folder, "__truediv__"):
         return folder
@@ -303,6 +318,11 @@ def _as_path(folder: t.Any) -> t.Any:
 
 def _remove_tree(path: t.Any) -> None:
     """Delete a folder and everything in it, or a file, using only the pathlib API.
+
+    Removing an emptied folder may fail without harm: object stores have no empty
+    prefixes, so ``FileNotFoundError`` and ``NotADirectoryError`` are ignored, and a
+    ``PermissionError`` (for example a folder held open on Windows) is logged as a
+    warning and left in place.
 
     Args:
         path: The folder (or file) to delete.
@@ -315,7 +335,12 @@ def _remove_tree(path: t.Any) -> None:
             _remove_tree(child)
         else:
             child.unlink()
-    path.rmdir()
+    try:
+        path.rmdir()
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except PermissionError as error:
+        logger.warning("Could not remove the folder %s: %s; leaving it in place.", path, error)
 
 
 @t.overload
