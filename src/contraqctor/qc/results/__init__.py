@@ -1,4 +1,4 @@
-"""Self-describing QC results format: models, JSON Schema, constants and output inference."""
+"""Self-describing QC results format: models, JSON Schema, constants, output inference and stream references."""
 
 from ._infer import Outputs, infer_outputs
 from ._model import (
@@ -16,6 +16,7 @@ from ._model import (
     Summary,
     json_schema,
 )
+from ._stream import primary_stream, stream_ref
 
 __all__ = [
     "ASSETS_FOLDER",
@@ -33,4 +34,6 @@ __all__ = [
     "Summary",
     "infer_outputs",
     "json_schema",
+    "primary_stream",
+    "stream_ref",
 ]
