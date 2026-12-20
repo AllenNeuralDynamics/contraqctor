@@ -1,4 +1,4 @@
-"""Write QC results as a ``contraqctor_qc`` folder: ``results.json`` and an ``assets`` folder.
+"""Write QC results as a results folder: ``results.json`` and an ``assets`` folder.
 
 Paths may be ``str``, ``os.PathLike`` or any pathlib-like object (for example an
 fsspec-backed ``UPath``); only ``/``, ``mkdir``, ``write_text``, ``exists``, ``is_dir``,
@@ -21,7 +21,6 @@ from ._infer import infer_outputs
 from ._model import (
     ASSETS_FOLDER,
     RESULTS_FILE,
-    RESULTS_FOLDER,
     Artifact,
     ContractRef,
     ErrorInfo,
@@ -259,7 +258,7 @@ def to_results_file(
         dataset: The dataset the results were computed on; gives the contract, session and rig.
         registry: Codecs used to encode artifacts. Defaults to :func:`default_registry`.
         assets_dir: Existing folder to write artifacts to, the ``assets`` folder of a
-            ``contraqctor_qc`` folder. None writes no artifacts.
+            results folder. None writes no artifacts.
 
     Returns:
         ResultsFile: The results file.
@@ -372,24 +371,26 @@ def write_results(
     dataset: t.Optional["Dataset"] = None,
     registry: t.Optional[CodecRegistry] = None,
 ) -> t.Any:
-    """Write QC results as a ``contraqctor_qc`` folder inside ``folder``.
+    """Write QC results into ``folder``.
 
-    Writes ``folder/contraqctor_qc/results.json`` and the artifacts in
-    ``folder/contraqctor_qc/assets/``; an existing ``assets`` folder is deleted first.
+    Writes ``folder/results.json`` and the artifacts in ``folder/assets/``, creating
+    ``folder`` if needed; an existing ``assets`` folder is deleted first. The caller picks
+    the folder, for example ``<output>/<asset>`` for a QC runner, or
+    ``<asset>/contraqctor_qc`` to keep the results inside a raw data asset.
 
     Args:
         results: Results by group, as returned by ``Runner.run_all``, or a flat sequence
             (group ``None``).
-        folder: The parent folder: a ``str``, ``os.PathLike`` or pathlib-like object
+        folder: The results folder: a ``str``, ``os.PathLike`` or pathlib-like object
             (for example a ``UPath``).
         dataset: The dataset the results were computed on; gives the contract, session and rig.
         registry: Codecs used to encode artifacts. Defaults to :func:`default_registry`.
 
     Returns:
-        The ``contraqctor_qc`` folder: a ``pathlib.Path`` for a ``str`` or ``os.PathLike``
+        The results folder: a ``pathlib.Path`` for a ``str`` or ``os.PathLike``
         input, otherwise the same type as ``folder``.
     """
-    root = _as_path(folder) / RESULTS_FOLDER
+    root = _as_path(folder)
     root.mkdir(parents=True, exist_ok=True)
     assets_dir = root / ASSETS_FOLDER
     if assets_dir.exists():

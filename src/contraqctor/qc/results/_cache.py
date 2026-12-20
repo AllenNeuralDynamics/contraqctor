@@ -535,23 +535,43 @@ def compact_cache(cache_dir: t.Any, *, retire_after: datetime.timedelta = RETIRE
 
 
 def _asset_name(root: t.Any) -> str:
-    """Return the name of the data asset a ``contraqctor_qc`` folder belongs to.
+    """Return the name of the data asset a results folder belongs to.
 
-    It is the name of the folder holding ``contraqctor_qc``, except in the rig layout
-    ``<asset>/behavior/Logs/contraqctor_qc`` (names matched case-insensitively), where it
-    is the name of the folder above ``behavior``.
+    It is the name of the results folder itself (the runner layout ``<output>/<asset>``).
+    A results folder named ``contraqctor_qc`` is one kept inside a raw data asset (the
+    layout older versions always wrote): its asset is the folder holding it, except in
+    the rig layout ``<asset>/behavior/Logs/contraqctor_qc`` (names matched
+    case-insensitively), where it is the folder above ``behavior``.
 
     Args:
-        root: The ``contraqctor_qc`` folder.
+        root: The results folder.
 
     Returns:
         The asset name.
     """
+    if root.name != RESULTS_FOLDER:
+        return root.name
     parent = root.parent
     grandparent = parent.parent
     if parent.name.lower() == "logs" and grandparent.name.lower() == "behavior" and grandparent.parent.name:
         return grandparent.parent.name
     return parent.name
+
+
+def _default_location(asset_name: str, root: t.Any) -> str:
+    """Return the default location of a results folder, relative to the root holding the assets.
+
+    Args:
+        asset_name: The asset name.
+        root: The results folder.
+
+    Returns:
+        ``"{asset_name}"``, or ``"{asset_name}/contraqctor_qc"`` for a results folder named
+        ``contraqctor_qc``.
+    """
+    if root.name == RESULTS_FOLDER:
+        return f"{asset_name}/{RESULTS_FOLDER}"
+    return asset_name
 
 
 def build_cache(
@@ -561,21 +581,26 @@ def build_cache(
     session_id: t.Optional[Callable[[ResultsFile, str], str]] = None,
     location: t.Optional[Callable[[str, Path], str]] = None,
 ) -> None:
-    """Add the results of many ``contraqctor_qc`` folders to a cache as one new part per table.
+    """Add the results of many results folders to a cache as one new part per table.
 
-    The asset name of a folder is the name of the folder holding ``contraqctor_qc``; in the
-    rig layout ``<asset>/behavior/Logs/contraqctor_qc`` it is the name of the folder above
-    ``behavior``. By default the session id is the asset name, so every run of an asset,
-    with or without session metadata, has the same session id, and the location is
-    ``"{asset_name}/contraqctor_qc"``, relative to the root that holds the assets.
+    The asset name of a results folder is its own name, as in the runner layout
+    ``<output>/<asset>/results.json``. A results folder named ``contraqctor_qc`` (kept
+    inside a raw data asset, the layout older versions wrote) takes the name of the folder
+    holding it instead; in the rig layout ``<asset>/behavior/Logs/contraqctor_qc`` it is
+    the name of the folder above ``behavior``. By default the session id is the asset
+    name, so every run of an asset, with or without session metadata, has the same session
+    id, and the location is the path of the results folder relative to the root that holds
+    the assets: ``"{asset_name}"``, or ``"{asset_name}/contraqctor_qc"`` for a folder named
+    ``contraqctor_qc``.
 
     Args:
-        folders: ``contraqctor_qc`` folders or their parents.
+        folders: Results folders, or folders holding ``contraqctor_qc/results.json``.
         cache_dir: The cache folder: a ``str``, ``os.PathLike`` or pathlib-like object.
         session_id: Gives the session id from the results and the asset name.
             Defaults to the asset name.
-        location: Gives the location from the asset name and the ``contraqctor_qc``
-            folder. Defaults to ``"{asset_name}/contraqctor_qc"``.
+        location: Gives the location from the asset name and the results folder.
+            Defaults to ``"{asset_name}"`` (``"{asset_name}/contraqctor_qc"`` for a folder
+            named ``contraqctor_qc``).
 
     Raises:
         ImportError: If pyarrow is not installed.
@@ -587,6 +612,6 @@ def build_cache(
         results = read_results(root)
         asset_name = _asset_name(root)
         sid = session_id(results, asset_name) if session_id is not None else asset_name
-        where = location(asset_name, root) if location is not None else f"{asset_name}/{RESULTS_FOLDER}"
+        where = location(asset_name, root) if location is not None else _default_location(asset_name, root)
         entries.append((results, sid, asset_name, where))
     append_to_cache(cache_dir, entries)

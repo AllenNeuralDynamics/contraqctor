@@ -1,4 +1,4 @@
-"""Generate the example ``contraqctor_qc`` folder used by downstream consumers (e.g. the browser).
+"""Generate the example QC results folder used by downstream consumers (e.g. the browser).
 
 Run from the repository root to refresh the committed example:
 
@@ -30,7 +30,7 @@ from contraqctor.contract.json import Json
 from contraqctor.contract.mux import MapFromPaths
 from contraqctor.qc._context_extensions import ContextExportableObj
 from contraqctor.qc.base import Runner, Suite
-from contraqctor.qc.results import RESULTS_FOLDER, MetricSpec, write_results
+from contraqctor.qc.results import MetricSpec, write_results
 
 HERE = Path(__file__).parent
 EXAMPLE = HERE / "contraqctor_qc_example"
@@ -139,13 +139,13 @@ def _strip_paths(traceback: str | None) -> str | None:
 
 
 def generate(folder: Path) -> Path:
-    """Run the example suite and write its ``contraqctor_qc`` folder inside ``folder``.
+    """Run the example suite and write its results into ``folder``.
 
     Args:
-        folder: Parent folder of the ``contraqctor_qc`` folder.
+        folder: The results folder to write.
 
     Returns:
-        The ``contraqctor_qc`` folder.
+        The results folder.
     """
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -176,11 +176,10 @@ def generate(folder: Path) -> Path:
 def main() -> None:
     """Regenerate the committed example folder."""
     with tempfile.TemporaryDirectory() as tmp:
-        out = generate(Path(tmp))
+        out = generate(Path(tmp) / EXAMPLE.name)
         if EXAMPLE.exists():
             shutil.rmtree(EXAMPLE)
         shutil.copytree(out, EXAMPLE)
-    assert out.name == RESULTS_FOLDER
     print(f"Wrote {EXAMPLE}", file=sys.stderr)
 
 

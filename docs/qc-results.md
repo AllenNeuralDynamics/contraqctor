@@ -1,21 +1,25 @@
 # QC results format
 
-A QC run can be saved as a `contraqctor_qc` folder. The folder can be read back, rendered as an HTML report, collected with other sessions into a Parquet cache, and exported to AIND's `quality_control.json`. The functions are in `contraqctor.qc.results` and `contraqctor.qc.export`.
+A QC run can be saved as a results folder. The folder can be read back, rendered as an HTML report, collected with other sessions into a Parquet cache, and exported to AIND's `quality_control.json`. The functions are in `contraqctor.qc.results` and `contraqctor.qc.export`.
 
 ## Folder layout
 
+A results folder is any folder holding a `results.json` and an `assets/` folder. The writer does not add a folder of its own: the caller chooses the folder. A QC runner that writes the results of many assets to one output folder uses one results folder per asset:
+
 ```
-<session folder>/
-  contraqctor_qc/
+<output>/
+  <asset>/
     results.json
     assets/
       Behavior.test_event_plot.asset.png
       ...
 ```
 
+To keep the results inside a raw data asset, write them to `<asset>/contraqctor_qc/`. Older versions of contraqctor always wrote this nested layout; such folders are still read (see [Reading](#reading)).
+
 - `results.json` holds one `ResultsFile`: `format_version` (currently `1`), `created` (UTC), `contraqctor_version`, `contract` (name and version), `session` and `rig` metadata, a `summary` with the number of results per status, and `results`.
 - Each entry in `results` records the `group`, `suite`, `test`, the `stream` it checked (`path` and dynamic collection `instance`), the `status` (`passed`, `failed`, `warning`, `skipped` or `error`), the `message` and `description`, scalar `metrics` with optional `metric_specs` (unit, min, max), `tables`, `artifacts`, other JSON `data`, and `error` details.
-- `assets/` holds the artifacts the tests produced, such as figures. Each artifact in `results.json` gives its `path` relative to `contraqctor_qc/`, its `codec` and its `media_type`.
+- `assets/` holds the artifacts the tests produced, such as figures. Each artifact in `results.json` gives its `path` relative to the results folder, its `codec` and its `media_type`.
 
 Each result has a `key`, `"{SuiteClassName}.{test} @ {path}"`. `SuiteClassName` is the suite's short name, the last part of the stored `suite` (for example `EventsQc` for `example.qc.EventsQc`). `path` is the stream path joined by `.`, with `[*]` added for instances of a dynamic collection, for example `CameraQc.test_frame_rate @ cameras[*]`. A result that checks no stream uses its group instead (`ungrouped` when it has none). The key identifies the same check across sessions. It is stored in `results.json` as each result's `key`. On reading, the stored value is ignored and the key is recomputed from the other fields.
 
@@ -23,7 +27,7 @@ Each result has a `key`, `"{SuiteClassName}.{test} @ {path}"`. `SuiteClassName` 
 
 ## Writing
 
-`write_results` takes the output of `Runner.run_all` (or a flat list of results) and a parent folder, and returns the `contraqctor_qc` folder it wrote:
+`write_results` takes the output of `Runner.run_all` (or a flat list of results) and the results folder, and returns that folder:
 
 ```python
 from contraqctor.qc import Runner
@@ -33,31 +37,31 @@ runner = Runner()
 runner.add_suite(MySuite(dataset), group="Behavior")
 results = runner.run_all()
 
-qc_folder = write_results(results, "path/to/session", dataset=dataset)
+qc_folder = write_results(results, "qc_output/my_asset", dataset=dataset)
 ```
 
-Passing `dataset` records the contract, session and rig. An existing `assets` folder is deleted before the new artifacts are written. The folder can also be a pathlib-like object such as a `UPath`.
+`results.json` and `assets/` are written directly into the folder, which is created if needed. Passing `dataset` records the contract, session and rig. An existing `assets` folder is deleted before the new artifacts are written. The folder can also be a pathlib-like object such as a `UPath`.
 
 ## Reading
 
 ```python
 from contraqctor.qc.results import load_artifact, read_results
 
-results = read_results("path/to/session")  # the contraqctor_qc folder or its parent
+results = read_results("qc_output/my_asset")
 for entry in results.results:
     print(entry.key, entry.status, entry.metrics)
 
-figure = load_artifact("path/to/session", results.results[0].artifacts[0])
+figure = load_artifact("qc_output/my_asset", results.results[0].artifacts[0])
 ```
 
-`read_results` raises `ValueError` when the file has a `format_version` it does not support.
+`read_results`, `load_artifact` and `artifact_bytes` take the results folder. For folders written in the older nested layout they also accept the folder holding `contraqctor_qc/results.json`, so `read_results("path/to/session")` reads `path/to/session/contraqctor_qc`. `read_results` raises `ValueError` when the file has a `format_version` it does not support.
 
 ## HTML report
 
 ```python
 from contraqctor.qc.results import render_report
 
-render_report("path/to/session", "report.html", title="Session QC")
+render_report("qc_output/my_asset", "report.html", title="Session QC")
 ```
 
 The report is one self-contained HTML file. A custom `results_report.html` template can be passed with `template_dir`.
@@ -78,7 +82,7 @@ pip install contraqctor[cache]
 ```python
 from contraqctor.qc.results import build_cache, compact_cache, read_manifest
 
-build_cache(["sessions/s1", "sessions/s2"], "qc_cache")
+build_cache(["qc_output/s1", "qc_output/s2"], "qc_cache")
 compact_cache("qc_cache")  # optional: merge parts, keep the latest run of each session
 manifest = read_manifest("qc_cache")
 ```
@@ -87,10 +91,10 @@ The cache folder holds a `manifest.json` and one folder per table with Parquet p
 
 `compact_cache` does not delete the parts it replaces right away, so a reader that loaded the previous manifest can still read them. It lists them under `retired` as `{"path": ..., "retired": <ISO 8601 UTC time>}`. A later `compact_cache` call deletes the parts that have been retired for at least `retire_after` (default 24 hours).
 
-`build_cache` takes the asset name from the name of the folder that holds `contraqctor_qc`. In the rig layout `<asset>/behavior/Logs/contraqctor_qc` it uses the folder above `behavior`; `behavior` and `Logs` are matched case-insensitively. By default:
+`build_cache` takes results folders (or, for the older layout, folders holding `contraqctor_qc/results.json`). The asset name is the name of the results folder, as in `<output>/<asset>/results.json`. A results folder named `contraqctor_qc` is one kept inside a raw data asset, so its asset name is the name of the folder holding it; in the rig layout `<asset>/behavior/Logs/contraqctor_qc` it is the folder above `behavior` (`behavior` and `Logs` are matched case-insensitively). By default:
 
 - The session id is the asset name, so a run without session metadata (for example one that errored early) and a later successful run of the same asset have the same session id, and compaction keeps only the later one. Pass `session_id=lambda results, asset_name: ...` to choose another id.
-- The location is `"{asset_name}/contraqctor_qc"`, relative to the data root that holds the assets. A browser builds the URL of a results folder from the data root plus `asset_name`. Pass `location=lambda asset_name, folder: ...` to store something else, such as a full URL; `folder` is the `contraqctor_qc` folder.
+- The location is the path of the results folder relative to the root that holds the assets: `"{asset_name}"` for `<output>/<asset>/`, and `"{asset_name}/contraqctor_qc"` for a results folder named `contraqctor_qc`. A browser builds the URL of a results folder from that root plus `location`. Pass `location=lambda asset_name, folder: ...` to store something else, such as a full URL; `folder` is the results folder.
 
 A run is identified by `run_id = "{session_id}@{created}"`, where `created` is written exactly as in `results.json` (UTC, ending in `Z`). `session_date` is null when the session date has no timezone offset. `experimenter` is a list of strings from the session's `experimenter` (a list of names or a single name); it is null, never an empty list, when the session names no experimenter. Parts written before `experimenter` was added lack the column: compaction reads it as null, and a reader of several parts should read them by column name (for example DuckDB's `read_parquet(..., union_by_name = true)`).
 
@@ -118,8 +122,8 @@ from contraqctor.qc.export import write_quality_control
 from contraqctor.qc.results import read_results
 
 write_quality_control(
-    read_results("path/to/session"),
-    "path/to/session/quality_control.json",
+    read_results("qc_output/my_asset"),
+    "qc_output/my_asset/quality_control.json",
     modality={"name": "Behavior", "abbreviation": "behavior"},
 )
 ```

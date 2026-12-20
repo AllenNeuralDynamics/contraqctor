@@ -1,4 +1,4 @@
-"""Tests for reading QC results from a ``contraqctor_qc`` folder."""
+"""Tests for reading QC results from a results folder (flat or the older nested layout)."""
 
 import json
 import shutil
@@ -32,8 +32,16 @@ class ImageSuite(Suite):
 
 @pytest.fixture
 def written(tmp_path) -> Path:
+    """A results folder in the older nested layout, ``<session>/contraqctor_qc``."""
     results = Runner().add_suite(ImageSuite(), "Group A").run_all()
-    return write_results(results, tmp_path)
+    return write_results(results, tmp_path / "session" / RESULTS_FOLDER)
+
+
+@pytest.fixture
+def flat(tmp_path) -> Path:
+    """A results folder in the runner layout, ``<output>/<asset>``."""
+    results = Runner().add_suite(ImageSuite(), "Group A").run_all()
+    return write_results(results, tmp_path / "output" / "my_asset")
 
 
 def _on_disk(folder: Path) -> ResultsFile:
@@ -50,6 +58,29 @@ def test_read_results_via_parent(written):
 
 def test_read_results_accepts_str(written):
     assert read_results(str(written.parent)) == _on_disk(written)
+
+
+def test_read_flat_results_folder(flat):
+    results = read_results(flat)
+    assert results == _on_disk(flat)
+    (artifact,) = results.results[0].artifacts
+    assert load_artifact(flat, artifact).size == (8, 6)
+    assert artifact_bytes(str(flat), artifact) == (flat / artifact.path).read_bytes()
+
+
+def test_flat_folder_parent_is_not_a_results_folder(flat):
+    with pytest.raises(FileNotFoundError):
+        read_results(flat.parent)
+
+
+def test_read_old_nested_layout_from_asset(tmp_path):
+    asset = tmp_path / "asset"
+    shutil.copytree(EXAMPLE, asset / RESULTS_FOLDER)
+    results = read_results(asset)
+    assert results == _on_disk(asset / RESULTS_FOLDER)
+    artifact = next(a for entry in results.results for a in entry.artifacts)
+    assert artifact_bytes(asset, artifact) == (asset / RESULTS_FOLDER / artifact.path).read_bytes()
+    assert load_artifact(asset, artifact) is not None
 
 
 def test_read_results_committed_example():

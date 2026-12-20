@@ -266,14 +266,47 @@ def test_appended_parts_are_sorted_by_session(tmp_path):
         assert ids == sorted(ids)
 
 
-def _write_folder(parent: Path, results: ResultsFile) -> Path:
-    root = parent / RESULTS_FOLDER
+def _write_flat(root: Path, results: ResultsFile) -> Path:
+    """Write a results folder in the runner layout, ``<output>/<asset>/results.json``."""
     root.mkdir(parents=True)
     (root / RESULTS_FILE).write_text(results.model_dump_json(), encoding="utf-8")
     return root
 
 
-def test_build_cache_over_two_folders(tmp_path):
+def _write_folder(parent: Path, results: ResultsFile) -> Path:
+    """Write a results folder in the older nested layout, ``<parent>/contraqctor_qc``."""
+    return _write_flat(parent / RESULTS_FOLDER, results)
+
+
+def test_build_cache_flat_layout(tmp_path):
+    output = tmp_path / "output"
+    one = _write_flat(output / "asset_one", _results_file(T0, session=SESSION))
+    _write_flat(output / "asset_two", _results_file(T1))
+    build_cache([one, str(output / "asset_two")], tmp_path / "cache")
+    sessions = {row["asset_name"]: row for row in _read_table(tmp_path / "cache", "sessions").to_pylist()}
+    assert set(sessions) == {"asset_one", "asset_two"}
+    assert sessions["asset_one"]["session_id"] == "asset_one"
+    assert sessions["asset_one"]["location"] == "asset_one"
+    assert sessions["asset_two"]["location"] == "asset_two"
+
+
+def test_build_cache_flat_folder_named_logs_is_its_own_asset(tmp_path):
+    folder = _write_flat(tmp_path / "asset" / "behavior" / "Logs", _results_file(T0))
+    build_cache([folder], tmp_path / "cache")
+    (session,) = _read_table(tmp_path / "cache", "sessions").to_pylist()
+    assert session["asset_name"] == "Logs"
+    assert session["location"] == "Logs"
+
+
+def test_build_cache_mixes_flat_and_old_layouts(tmp_path):
+    flat = _write_flat(tmp_path / "output" / "asset_one", _results_file(T0))
+    _write_folder(tmp_path / "data" / "asset_two", _results_file(T1))
+    build_cache([flat, tmp_path / "data" / "asset_two"], tmp_path / "cache")
+    sessions = {row["asset_name"]: row["location"] for row in _read_table(tmp_path / "cache", "sessions").to_pylist()}
+    assert sessions == {"asset_one": "asset_one", "asset_two": "asset_two/contraqctor_qc"}
+
+
+def test_build_cache_over_two_old_layout_folders(tmp_path):
     named = _write_folder(tmp_path / "asset_one", _results_file(T0, session=SESSION))
     _write_folder(tmp_path / "asset_two", _results_file(T1))
     build_cache([named, str(tmp_path / "asset_two")], tmp_path / "cache")

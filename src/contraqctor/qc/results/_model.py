@@ -1,8 +1,9 @@
 """Pydantic models of the QC results format and its JSON Schema.
 
-A QC run is written as a ``contraqctor_qc`` folder holding a ``results.json``
-file (a :class:`ResultsFile`) and an ``assets`` folder with the artifacts the
-results refer to.
+A QC run is written as a results folder holding a ``results.json`` file (a
+:class:`ResultsFile`) and an ``assets`` folder with the artifacts the results refer
+to. ``RESULTS_FOLDER`` is the conventional name of a results folder kept inside a raw
+data asset (``<asset>/contraqctor_qc``), the layout older versions always wrote.
 """
 
 import datetime

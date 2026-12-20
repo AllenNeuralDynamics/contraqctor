@@ -1,4 +1,4 @@
-"""Render a ``contraqctor_qc`` results folder as a self-contained HTML page.
+"""Render a QC results folder as a self-contained HTML page.
 
 The page holds the summary counts, the session and rig identity, and every result
 grouped by group then suite. ``image/*`` artifacts are embedded as ``data:`` URIs;
@@ -78,7 +78,7 @@ def _artifact_view(root: t.Any, artifact: Artifact, output: Path, assets_dir: t.
     """Describe how an artifact is shown: embedded image or link to its file.
 
     Args:
-        root: The ``contraqctor_qc`` folder.
+        root: The results folder.
         artifact: The artifact.
         output: The HTML file being written.
         assets_dir: Folder to copy non-image artifacts to and link from there, or ``None``
@@ -177,11 +177,11 @@ def render_report(
     render_artifacts: bool = True,
     assets_dir: t.Optional[t.Union[str, os.PathLike]] = None,
 ) -> Path:
-    """Render the results of a ``contraqctor_qc`` folder as one self-contained HTML page.
+    """Render the results of a results folder as one self-contained HTML page.
 
     Args:
-        folder: The ``contraqctor_qc`` folder or its parent: a ``str``, ``os.PathLike``
-            or pathlib-like object (for example a ``UPath``).
+        folder: The results folder, or a folder holding ``contraqctor_qc/results.json``:
+            a ``str``, ``os.PathLike`` or pathlib-like object (for example a ``UPath``).
         output: The HTML file to write.
         title: Title of the page.
         default_group_name: Name shown for results without a group.
@@ -209,7 +209,7 @@ def render_report(
         FileNotFoundError: If no ``results.json`` is found, or ``template_dir`` holds no
             ``results_report.html``.
         ValueError: If the results have an unsupported ``format_version`` or an artifact
-            path escapes the ``contraqctor_qc`` folder.
+            path escapes the results folder.
     """
     output = Path(output)
     root = _results_root(folder)

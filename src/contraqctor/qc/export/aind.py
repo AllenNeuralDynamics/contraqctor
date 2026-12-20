@@ -177,7 +177,7 @@ def to_quality_control(
         from contraqctor.qc.results import read_results
 
         qc = to_quality_control(
-            read_results("contraqctor_qc"),
+            read_results("path/to/results"),
             modality={"name": "Behavior", "abbreviation": "behavior"},
         )
         ```

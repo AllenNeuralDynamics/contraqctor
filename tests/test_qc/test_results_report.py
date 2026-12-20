@@ -132,7 +132,7 @@ def test_render_report_omits_missing_identity(tmp_path):
     assert "Session" not in html
 
 
-def test_render_report_accepts_parent_folder(tmp_path):
+def test_render_report_accepts_parent_of_old_nested_layout(tmp_path):
     shutil.copytree(EXAMPLE, tmp_path / "contraqctor_qc")
     html = render_report(tmp_path, tmp_path / "report.html").read_text(encoding="utf-8")
     assert "test_event_rate" in html

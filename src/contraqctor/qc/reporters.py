@@ -231,7 +231,7 @@ class ConsoleReporter(Reporter):
 class HtmlReporter(Reporter):
     """Reporter that generates HTML output for test results.
 
-    The results are written as a ``contraqctor_qc`` folder in a temporary folder and the
+    The results are written as a results folder (a temporary folder) and the
     page is rendered from it with :func:`contraqctor.qc.results.render_report`, so it shows
     the same data as a results folder read later.
 

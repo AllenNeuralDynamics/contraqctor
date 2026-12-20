@@ -1,4 +1,4 @@
-"""Tests for writing QC results as a ``contraqctor_qc`` folder."""
+"""Tests for writing QC results as a results folder."""
 
 import importlib.util
 import json
@@ -62,7 +62,7 @@ def _load(folder: Path) -> ResultsFile:
 def test_writes_folder_and_round_trips(tmp_path):
     results = Runner().add_suite(OutputsSuite(), "Group A").run_all()
     out = write_results(results, tmp_path)
-    assert out == tmp_path / RESULTS_FOLDER
+    assert out == tmp_path
     loaded = _load(out)
     assert loaded.summary.passed == 1
     assert loaded.contraqctor_version
@@ -188,6 +188,24 @@ def test_no_codec_is_skipped(tmp_path, caplog):
 def test_to_results_file_without_assets_dir_writes_nothing(tmp_path):
     out = to_results_file([_asset_result()])
     assert out.results[0].artifacts == []
+
+
+def test_writes_flat_into_given_folder(tmp_path):
+    folder = tmp_path / "output" / "my_asset"
+    out = write_results([_asset_result()], folder)
+    assert out == folder
+    assert sorted(p.name for p in folder.iterdir()) == [ASSETS_FOLDER, RESULTS_FILE]
+    assert not (folder / RESULTS_FOLDER).exists()
+    (entry,) = _load(folder).results
+    assert entry.artifacts[0].path.startswith(f"{ASSETS_FOLDER}/")
+    assert (folder / entry.artifacts[0].path).is_file()
+
+
+def test_explicit_contraqctor_qc_folder_inside_asset(tmp_path):
+    out = write_results([], str(tmp_path / "asset" / RESULTS_FOLDER))
+    assert out == tmp_path / "asset" / RESULTS_FOLDER
+    assert (out / RESULTS_FILE).is_file()
+    assert not (out / RESULTS_FOLDER).exists()
 
 
 def test_rewrite_clears_old_assets(tmp_path):
@@ -361,9 +379,7 @@ def test_codec_whose_can_encode_raises_is_skipped(tmp_path, caplog):
 
 
 def test_assets_file_is_replaced_by_folder(tmp_path):
-    root = tmp_path / RESULTS_FOLDER
-    root.mkdir()
-    (root / ASSETS_FOLDER).write_bytes(b"not a folder")
+    (tmp_path / ASSETS_FOLDER).write_bytes(b"not a folder")
     out = write_results([_asset_result()], tmp_path)
     assert (out / ASSETS_FOLDER).is_dir()
     (entry,) = _load(out).results
