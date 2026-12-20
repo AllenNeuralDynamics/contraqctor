@@ -49,7 +49,7 @@ TABLES = ("sessions", "results", "metrics")
 # and a reader that filters on session_id (over HTTP range requests) skips the row groups that cannot match.
 ROW_GROUP_SIZE = 20_000
 
-_STRING, _INT32, _FLOAT64, _TIMESTAMP = "string", "int32", "float64", "timestamp"
+_STRING, _INT32, _FLOAT64, _TIMESTAMP, _STRINGS = "string", "int32", "float64", "timestamp", "list<string>"
 
 _COLUMNS: dict[str, list[tuple[str, str]]] = {
     "sessions": [
@@ -71,6 +71,7 @@ _COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("session_date", _TIMESTAMP),
         ("rig_name", _STRING),
         ("computer_name", _STRING),
+        ("experimenter", _STRINGS),
     ],
     "results": [
         ("run_id", _STRING),
@@ -134,6 +135,7 @@ def _schema(pa: t.Any, table: str) -> t.Any:
         _INT32: pa.int32(),
         _FLOAT64: pa.float64(),
         _TIMESTAMP: pa.timestamp("us", tz="UTC"),
+        _STRINGS: pa.list_(pa.string()),
     }
     return pa.schema([pa.field(name, types[kind]) for name, kind in _COLUMNS[table]])
 
@@ -141,6 +143,28 @@ def _schema(pa: t.Any, table: str) -> t.Any:
 def _text(value: t.Any) -> t.Optional[str]:
     """Return ``value`` as a string, or None when it is None."""
     return None if value is None else str(value)
+
+
+def _names(value: t.Any) -> t.Optional[list[str]]:
+    """Return the names in a list of strings or a single string, or None when there are none.
+
+    Names are stripped of surrounding whitespace and empty ones are dropped. Missing
+    metadata, an empty string and an empty list all give None, never an empty list, so a
+    reader tests for "no experimenter" with ``IS NULL`` only.
+
+    Args:
+        value: A string, a list of strings, or anything else.
+
+    Returns:
+        The names, or None.
+    """
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        return None
+    names = [str(name).strip() for name in value if name is not None]
+    names = [name for name in names if name]
+    return names or None
 
 
 def _timestamp(value: t.Any) -> t.Optional[datetime.datetime]:
@@ -223,6 +247,7 @@ def cache_rows(
             "session_date": _timestamp(session.get("date")),
             "rig_name": _text(rig.get("rig_name")),
             "computer_name": _text(rig.get("computer_name")),
+            "experimenter": _names(session.get("experimenter")),
         }
     ]
     rows: list[dict[str, t.Any]] = []
@@ -351,6 +376,9 @@ def _write_part(root: t.Any, table_name: str, stem: str, table: t.Any) -> str:
 def _read_part(root: t.Any, relative: str, schema: t.Any) -> t.Any:
     """Read a Parquet part of a table, cast to the table schema.
 
+    A column the part lacks (it was written before the column was added, such as
+    ``sessions.experimenter``) is read as nulls.
+
     Args:
         root: The cache folder.
         relative: The part path relative to the cache folder.
@@ -361,7 +389,11 @@ def _read_part(root: t.Any, relative: str, schema: t.Any) -> t.Any:
     """
     pa, pq, _ = _pyarrow()
     data = _resolve(root, relative).read_bytes()
-    return pq.read_table(pa.BufferReader(data)).select(schema.names).cast(schema)
+    table = pq.read_table(pa.BufferReader(data))
+    for field in schema:
+        if field.name not in table.column_names:
+            table = table.append_column(field.name, pa.nulls(table.num_rows, type=field.type))
+    return table.select(schema.names).cast(schema)
 
 
 def append_to_cache(cache_dir: t.Any, entries: Iterable[tuple[ResultsFile, str, str, str]]) -> str:

@@ -62,7 +62,12 @@ def _results_file(created: datetime.datetime, *, session=None, rig=None, contrac
     )
 
 
-SESSION = {"subject": "123456", "session_name": "123456_2026-01-01", "date": "2026-01-01T12:00:00Z"}
+SESSION = {
+    "subject": "123456",
+    "session_name": "123456_2026-01-01",
+    "date": "2026-01-01T12:00:00Z",
+    "experimenter": ["Ada Example", "Bo Sample"],
+}
 RIG = {"rig_name": "rig-1", "computer_name": "PC-1"}
 T0 = datetime.datetime(2026, 1, 1, 13, 0, tzinfo=UTC)
 T1 = datetime.datetime(2026, 1, 2, 13, 0, tzinfo=UTC)
@@ -90,6 +95,7 @@ def test_cache_rows_keys_and_values():
     assert session["session_name"] == "123456_2026-01-01"
     assert session["session_date"] == datetime.datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     assert (session["rig_name"], session["computer_name"]) == ("rig-1", "PC-1")
+    assert session["experimenter"] == ["Ada Example", "Bo Sample"]
 
     first, second = rows["results"]
     assert first["key"] == "EventsQc.test_events @ Behavior.Events[*]"
@@ -115,7 +121,7 @@ def test_cache_rows_keys_and_values():
 def test_cache_rows_missing_metadata_is_null():
     rows = cache_rows(_results_file(T0, contract=False), session_id="s1", asset_name="a1", location="loc")
     (session,) = rows["sessions"]
-    for column in ("contract_name", "contract_version", "subject_id", "session_name", "session_date"):
+    for column in ("contract_name", "contract_version", "subject_id", "session_name", "session_date", "experimenter"):
         assert session[column] is None
     assert session["rig_name"] is None and session["computer_name"] is None
 
@@ -142,6 +148,38 @@ def test_append_twice_writes_two_parts_and_manifest(tmp_path):
     assert sessions.schema.field("passed").type == pa.int32()
     assert sessions.schema.field("session_date").type == pa.timestamp("us", tz="UTC")
     assert _read_table(cache, "metrics").schema.field("value").type == pa.float64()
+    assert sessions.schema.field("experimenter").type == pa.list_(pa.string())
+
+
+@pytest.mark.parametrize(
+    ("experimenter", "expected"),
+    [
+        (["Ada Example", "Bo Sample"], ["Ada Example", "Bo Sample"]),
+        ("Ada Example", ["Ada Example"]),
+        (" Ada Example ", ["Ada Example"]),
+        (["Ada Example", "", "  ", None], ["Ada Example"]),
+        ([], None),
+        ("", None),
+        (None, None),
+        (42, None),
+    ],
+)
+def test_experimenter_is_a_list_of_names_or_null(experimenter, expected):
+    session = {**SESSION, "experimenter": experimenter}
+    rows = cache_rows(_results_file(T0, session=session), session_id="s1", asset_name="a1", location="loc")
+    assert rows["sessions"][0]["experimenter"] == expected
+
+
+def test_compact_reads_parts_without_experimenter_as_null(tmp_path):
+    append_to_cache(tmp_path, [(_results_file(T0, session=SESSION), "s1", "a1", "loc")])
+    append_to_cache(tmp_path, [(_results_file(T0, session=SESSION), "s2", "a2", "loc")])
+    # rewrite the first sessions part as a part written before the experimenter column existed
+    old = tmp_path / read_manifest(tmp_path)["tables"]["sessions"][0]
+    table = pq.read_table(old)
+    pq.write_table(table.drop_columns(["experimenter"]), old)
+    compact_cache(tmp_path)
+    sessions = {row["session_id"]: row["experimenter"] for row in _read_table(tmp_path, "sessions").to_pylist()}
+    assert sessions == {"s1": None, "s2": ["Ada Example", "Bo Sample"]}
 
 
 def test_empty_append_keeps_types(tmp_path):

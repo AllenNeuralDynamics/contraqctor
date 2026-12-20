@@ -92,11 +92,11 @@ The cache folder holds a `manifest.json` and one folder per table with Parquet p
 - The session id is the asset name, so a run without session metadata (for example one that errored early) and a later successful run of the same asset have the same session id, and compaction keeps only the later one. Pass `session_id=lambda results, asset_name: ...` to choose another id.
 - The location is `"{asset_name}/contraqctor_qc"`, relative to the data root that holds the assets. A browser builds the URL of a results folder from the data root plus `asset_name`. Pass `location=lambda asset_name, folder: ...` to store something else, such as a full URL; `folder` is the `contraqctor_qc` folder.
 
-A run is identified by `run_id = "{session_id}@{created}"`, where `created` is written exactly as in `results.json` (UTC, ending in `Z`). `session_date` is null when the session date has no timezone offset.
+A run is identified by `run_id = "{session_id}@{created}"`, where `created` is written exactly as in `results.json` (UTC, ending in `Z`). `session_date` is null when the session date has no timezone offset. `experimenter` is a list of strings from the session's `experimenter` (a list of names or a single name); it is null, never an empty list, when the session names no experimenter. Parts written before `experimenter` was added lack the column: compaction reads it as null, and a reader of several parts should read them by column name (for example DuckDB's `read_parquet(..., union_by_name = true)`).
 
 | Table | Columns |
 | --- | --- |
-| `sessions` | `run_id`, `session_id`, `asset_name`, `location`, `created`, `contract_name`, `contract_version`, `contraqctor_version`, `passed`, `failed`, `warning`, `skipped`, `error`, `subject_id`, `session_name`, `session_date`, `rig_name`, `computer_name` |
+| `sessions` | `run_id`, `session_id`, `asset_name`, `location`, `created`, `contract_name`, `contract_version`, `contraqctor_version`, `passed`, `failed`, `warning`, `skipped`, `error`, `subject_id`, `session_name`, `session_date`, `rig_name`, `computer_name`, `experimenter` |
 | `results` | `run_id`, `session_id`, `key`, `group`, `suite`, `test`, `stream_path`, `instance`, `status`, `message`, `artifact_count` |
 | `metrics` | `run_id`, `session_id`, `key`, `instance`, `name`, `value`, `unit`, `min`, `max` |
 
