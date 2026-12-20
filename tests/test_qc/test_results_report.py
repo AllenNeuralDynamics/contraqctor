@@ -1,8 +1,11 @@
 import datetime
+import re
 import shutil
+import warnings
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import pytest
 
 from contraqctor.qc import ContextExportableObj
 from contraqctor.qc.base import Runner, Suite
@@ -11,12 +14,15 @@ from contraqctor.qc.results import (
     ASSETS_FOLDER,
     RESULTS_FILE,
     Artifact,
+    Codec,
+    CodecRegistry,
     ResultEntry,
     ResultsFile,
     Summary,
     read_results,
     render_report,
 )
+from contraqctor.qc.serializers import ContextExportableObjSerializer
 
 EXAMPLE = Path(__file__).parent / "fixtures" / "contraqctor_qc_example"
 
@@ -152,3 +158,70 @@ def test_html_reporter_renders_from_results_folder(tmp_path):
     assert '<img src="data:image/png;base64,' in html
     assert "http" not in html
     assert sorted(p.name for p in tmp_path.iterdir()) == ["out.html"]
+
+
+class _TextCodec(Codec):
+    """Encodes strings as text files."""
+
+    name = "text"
+    media_type = "text/plain"
+    extension = ".txt"
+
+    def can_encode(self, obj):
+        return isinstance(obj, str)
+
+    def encode(self, obj, path):
+        path.write_text(obj, encoding="utf-8")
+
+    def decode(self, path):
+        return path.read_text(encoding="utf-8")
+
+
+class _TextSuite(Suite):
+    """Suite producing a text artifact."""
+
+    def test_text(self):
+        """Makes a text artifact."""
+        return self.pass_test(None, "text", context=ContextExportableObj.as_context("hello"))
+
+
+def test_html_reporter_copies_other_artifacts_next_to_output(tmp_path):
+    runner = Runner()
+    runner.add_suite(_TextSuite(), "Texts")
+    output = tmp_path / "out.html"
+    registry = CodecRegistry([_TextCodec()])
+    runner.run_all_with_progress(reporter=HtmlReporter(output, registry=registry))
+    html = output.read_text(encoding="utf-8")
+    match = re.search(r'href="([^"]+)"', html)
+    assert match is not None
+    assert match.group(1).startswith("out_assets/")
+    linked = tmp_path / match.group(1)
+    assert linked.read_text(encoding="utf-8") == "hello"
+
+
+def test_render_report_copies_artifacts_to_assets_dir(tmp_path):
+    folder = tmp_path / "qc"
+    (folder / ASSETS_FOLDER).mkdir(parents=True)
+    (folder / ASSETS_FOLDER / "a.csv").write_text("a\n1\n", encoding="utf-8")
+    artifact = Artifact(name="rows", codec="csv", media_type="text/csv", path="assets/a.csv")
+    _write(folder, _results_file([_entry(artifacts=[artifact])]))
+    output = tmp_path / "web" / "report.html"
+    html = render_report(folder, output, assets_dir=tmp_path / "web" / "files").read_text(encoding="utf-8")
+    assert 'href="files/a.csv"' in html
+    assert (tmp_path / "web" / "files" / "a.csv").read_text(encoding="utf-8") == "a\n1\n"
+
+
+def test_render_report_names_missing_custom_template(tmp_path):
+    with pytest.raises(FileNotFoundError, match="results_report.html"):
+        render_report(EXAMPLE, tmp_path / "report.html", template_dir=tmp_path)
+
+
+def test_html_reporter_warns_on_serializer():
+    with pytest.warns(DeprecationWarning, match="CodecRegistry"):
+        HtmlReporter("x.html", serializer=ContextExportableObjSerializer())
+
+
+def test_html_reporter_does_not_warn_without_serializer():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        HtmlReporter("x.html")

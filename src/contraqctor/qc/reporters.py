@@ -1,6 +1,7 @@
 import abc
 import tempfile
 import typing as t
+import warnings
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -12,6 +13,9 @@ from rich.syntax import Syntax
 
 from contraqctor.qc.base import Result, Status, _TaggedResult
 from contraqctor.qc.serializers import ContextExportableObjSerializer
+
+if t.TYPE_CHECKING:
+    from contraqctor.qc.results import CodecRegistry
 
 try:
     __version__ = version("contraqctor")
@@ -235,8 +239,13 @@ class HtmlReporter(Reporter):
         output_path: Path where the HTML report should be written.
         template_dir: Optional directory containing a custom ``results_report.html`` Jinja2 template.
         default_group_name: Name to use for ungrouped tests.
-        serializer: Kept for backward compatibility; artifacts are now encoded by the
-            codecs of :func:`contraqctor.qc.results.default_registry`.
+        serializer: Deprecated and unused; passing it emits a ``DeprecationWarning``.
+            Artifacts are now encoded by the codecs of ``registry``.
+        registry: Codecs (:class:`contraqctor.qc.results.CodecRegistry`) used to encode
+            artifacts. Defaults to :func:`contraqctor.qc.results.default_registry`.
+
+    Images are embedded in the page; other artifacts are copied to
+    ``<output stem>_assets/`` next to the output file and linked from it.
     """
 
     def __init__(
@@ -245,10 +254,19 @@ class HtmlReporter(Reporter):
         template_dir: t.Optional[t.Union[str, Path]] = None,
         default_group_name: str = "Ungrouped",
         serializer: t.Optional[ContextExportableObjSerializer] = None,
+        registry: t.Optional["CodecRegistry"] = None,
     ):
         self.output_path = Path(output_path)
         self.default_group_name = default_group_name
+        if serializer is not None:
+            warnings.warn(
+                "HtmlReporter's serializer is ignored: artifacts are now encoded by codecs "
+                "(contraqctor.qc.results.CodecRegistry); pass registry= instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         self.serializer = serializer or ContextExportableObjSerializer()
+        self.registry = registry
 
         if template_dir:
             self.template_dir = Path(template_dir)
@@ -284,10 +302,11 @@ class HtmlReporter(Reporter):
             grouped.setdefault(tagged.group, []).append(tagged.result)
 
         with tempfile.TemporaryDirectory() as tmp:
-            folder = write_results(grouped, tmp)
+            folder = write_results(grouped, tmp, registry=self.registry)
             render_report(
                 folder,
                 self.output_path,
+                assets_dir=self.output_path.parent / f"{self.output_path.stem}_assets",
                 default_group_name=self.default_group_name,
                 template_dir=self.template_dir,
                 render_message=render_message,

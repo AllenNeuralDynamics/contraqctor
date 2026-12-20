@@ -21,6 +21,7 @@ __all__ = ["render_report"]
 TEMPLATE_NAME = "results_report.html"
 _TEMPLATE_DIR = Path(__file__).parent.parent / "templates"
 _STATUSES = ("passed", "failed", "warning", "skipped", "error")
+_ArtifactViewer = t.Callable[[Artifact], dict[str, t.Any]]
 _IDENTITY = (("Subject", "session", "subject"), ("Session", "session", "session_name"), ("Rig", "rig", "rig_name"))
 
 
@@ -57,40 +58,56 @@ def _expected_range(spec: t.Optional[MetricSpec]) -> str:
     return f"{spec.min:g} – {spec.max:g}"
 
 
-def _artifact_view(root: t.Any, artifact: Artifact, output: Path) -> dict[str, t.Any]:
+def _relative_href(target: Path, output: Path) -> t.Optional[str]:
+    """Return the ``/``-separated path of ``target`` relative to the folder of ``output``.
+
+    Args:
+        target: The linked file.
+        output: The HTML file being written.
+
+    Returns:
+        The relative path, or ``None`` when there is none (for example on another drive).
+    """
+    try:
+        return Path(os.path.relpath(target, output.parent)).as_posix()
+    except ValueError:
+        return None
+
+
+def _artifact_view(root: t.Any, artifact: Artifact, output: Path, assets_dir: t.Optional[Path]) -> dict[str, t.Any]:
     """Describe how an artifact is shown: embedded image or link to its file.
 
     Args:
         root: The ``contraqctor_qc`` folder.
         artifact: The artifact.
         output: The HTML file being written.
+        assets_dir: Folder to copy non-image artifacts to and link from there, or ``None``
+            to link them in ``root``.
 
     Returns:
-        dict: ``name``, ``path`` and either ``data_uri`` (images) or ``href`` (other files,
-        ``None`` when no relative link can be made).
+        dict: ``name``, ``file_name`` and either ``data_uri`` (images) or ``href`` (other
+        files, ``None`` when no relative link can be made).
     """
-    view: dict[str, t.Any] = {"name": artifact.name, "path": artifact.path, "data_uri": None, "href": None}
+    file_name = artifact.path.rsplit("/", 1)[-1]
+    view: dict[str, t.Any] = {"name": artifact.name, "file_name": file_name, "data_uri": None, "href": None}
     if artifact.media_type.startswith("image/"):
         encoded = base64.b64encode(artifact_bytes(root, artifact)).decode("ascii")
         view["data_uri"] = f"data:{artifact.media_type};base64,{encoded}"
-        return view
-    if isinstance(root, Path):
-        try:
-            relative = os.path.relpath(root.joinpath(*artifact.path.split("/")), output.parent)
-            view["href"] = Path(relative).as_posix()
-        except ValueError:
-            pass
+    elif assets_dir is not None:
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        (assets_dir / file_name).write_bytes(artifact_bytes(root, artifact))
+        view["href"] = _relative_href(assets_dir / file_name, output)
+    elif isinstance(root, Path):
+        view["href"] = _relative_href(root.joinpath(*artifact.path.split("/")), output)
     return view
 
 
-def _entry_view(root: t.Any, entry: ResultEntry, output: Path, render_artifacts: bool) -> dict[str, t.Any]:
+def _entry_view(entry: ResultEntry, view_artifact: t.Optional[_ArtifactViewer]) -> dict[str, t.Any]:
     """Build the template values of one result.
 
     Args:
-        root: The ``contraqctor_qc`` folder.
         entry: The result.
-        output: The HTML file being written.
-        render_artifacts: Whether to include the artifacts.
+        view_artifact: Describes how each artifact is shown, or ``None`` to leave artifacts out.
 
     Returns:
         dict: The result and its formatted metrics, tables, artifacts and data.
@@ -107,7 +124,7 @@ def _entry_view(root: t.Any, entry: ResultEntry, output: Path, render_artifacts:
         for row in rows:
             columns.extend(column for column in row if column not in columns)
         tables.append({"name": name, "columns": columns, "rows": rows})
-    artifacts = [_artifact_view(root, a, output) for a in entry.artifacts] if render_artifacts else []
+    artifacts = [view_artifact(a) for a in entry.artifacts] if view_artifact is not None else []
     return {
         "entry": entry,
         "metrics": metrics,
@@ -119,16 +136,14 @@ def _entry_view(root: t.Any, entry: ResultEntry, output: Path, render_artifacts:
 
 
 def _groups(
-    root: t.Any, results_file: ResultsFile, output: Path, default_group_name: str, render_artifacts: bool
+    results_file: ResultsFile, default_group_name: str, view_artifact: t.Optional[_ArtifactViewer]
 ) -> list[dict[str, t.Any]]:
     """Group the results by group then suite, keeping their order of first appearance.
 
     Args:
-        root: The ``contraqctor_qc`` folder.
         results_file: The results file.
-        output: The HTML file being written.
         default_group_name: Name shown for results without a group.
-        render_artifacts: Whether to include the artifacts.
+        view_artifact: Describes how each artifact is shown, or ``None`` to leave artifacts out.
 
     Returns:
         list[dict]: Groups with ``name``, ``counts`` and ``suites`` (each with ``name``,
@@ -144,7 +159,7 @@ def _groups(
         suite = group["suites"].setdefault(
             entry.suite, {"name": entry.suite.rsplit(".", 1)[-1], "path": entry.suite, "results": []}
         )
-        suite["results"].append(_entry_view(root, entry, output, render_artifacts))
+        suite["results"].append(_entry_view(entry, view_artifact))
     return [{**group, "suites": list(group["suites"].values())} for group in groups.values()]
 
 
@@ -160,6 +175,7 @@ def render_report(
     render_traceback: bool = True,
     render_context: bool = True,
     render_artifacts: bool = True,
+    assets_dir: t.Optional[t.Union[str, os.PathLike]] = None,
 ) -> Path:
     """Render the results of a ``contraqctor_qc`` folder as one self-contained HTML page.
 
@@ -170,18 +186,28 @@ def render_report(
         title: Title of the page.
         default_group_name: Name shown for results without a group.
         template_dir: Folder holding a custom ``results_report.html`` template. Defaults to
-            the template shipped with contraqctor.
+            the template shipped with contraqctor. The template receives ``title``,
+            ``results_file`` (the :class:`ResultsFile`), ``summary`` (``(status, count)``
+            pairs), ``total``, ``identity`` (``(label, value)`` pairs), ``groups`` (each with
+            ``name``, ``counts`` and ``suites``; each suite with ``name``, ``path`` and
+            ``results``; each result with ``entry``, ``metrics``, ``tables``, ``images``,
+            ``files`` and ``data``) and the ``render_*`` flags below.
         render_message: Whether to show the result messages.
         render_description: Whether to show the test descriptions.
         render_traceback: Whether to show the error tracebacks.
         render_context: Whether to show the metrics, tables and other data of each result.
         render_artifacts: Whether to show the artifacts (images embedded, other files linked).
+        assets_dir: Folder to copy non-image artifacts to, linked from the page. ``None``
+            links them inside ``folder``. Links are relative to the folder of ``output``;
+            an artifact with no relative path (for example on another drive) is shown by
+            file name without a link.
 
     Returns:
         Path: The HTML file written.
 
     Raises:
-        FileNotFoundError: If no ``results.json`` is found.
+        FileNotFoundError: If no ``results.json`` is found, or ``template_dir`` holds no
+            ``results_report.html``.
         ValueError: If the results have an unsupported ``format_version`` or an artifact
             path escapes the ``contraqctor_qc`` folder.
     """
@@ -192,13 +218,35 @@ def render_report(
         loader=jinja2.FileSystemLoader(str(template_dir if template_dir is not None else _TEMPLATE_DIR)),
         autoescape=True,
     )
-    html = env.get_template(TEMPLATE_NAME).render(
+    try:
+        template = env.get_template(TEMPLATE_NAME)
+    except jinja2.TemplateNotFound as error:
+        raise FileNotFoundError(
+            f"No {TEMPLATE_NAME} template in {template_dir}; a custom template_dir must hold one. "
+            "See the render_report docstring for the template variables."
+        ) from error
+    view_artifact: t.Optional[_ArtifactViewer] = None
+    if render_artifacts:
+        copy_dir = Path(assets_dir) if assets_dir is not None else None
+
+        def view_artifact(artifact: Artifact) -> dict[str, t.Any]:
+            """Describe one artifact of this report.
+
+            Args:
+                artifact: The artifact.
+
+            Returns:
+                dict: See :func:`_artifact_view`.
+            """
+            return _artifact_view(root, artifact, output, copy_dir)
+
+    html = template.render(
         title=title,
         results_file=results_file,
         summary=[(status, getattr(results_file.summary, status)) for status in _STATUSES],
         total=len(results_file.results),
         identity=_identity(results_file),
-        groups=_groups(root, results_file, output, default_group_name, render_artifacts),
+        groups=_groups(results_file, default_group_name, view_artifact),
         render_message=render_message,
         render_description=render_description,
         render_traceback=render_traceback,

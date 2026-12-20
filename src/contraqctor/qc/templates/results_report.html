@@ -108,7 +108,7 @@
           <img src="{{ image.data_uri }}" alt="{{ image.name }}">
           {% endfor %}
           {% for file in item.files %}
-          <p><span class="label">{{ file.name }}:</span> {% if file.href %}<a href="{{ file.href }}">{{ file.path }}</a>{% else %}{{ file.path }}{% endif %}</p>
+          <p><span class="label">{{ file.name }}:</span> {% if file.href %}<a href="{{ file.href }}">{{ file.file_name }}</a>{% else %}{{ file.file_name }}{% endif %}</p>
           {% endfor %}
           {% if render_context and item.data %}<p class="label">Data</p><pre>{{ item.data }}</pre>{% endif %}
           {% if entry.error %}
