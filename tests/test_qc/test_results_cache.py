@@ -66,6 +66,7 @@ SESSION = {"subject": "123456", "session_name": "123456_2026-01-01", "date": "20
 RIG = {"rig_name": "rig-1", "computer_name": "PC-1"}
 T0 = datetime.datetime(2026, 1, 1, 13, 0, tzinfo=UTC)
 T1 = datetime.datetime(2026, 1, 2, 13, 0, tzinfo=UTC)
+Z0, Z1 = "2026-01-01T13:00:00Z", "2026-01-02T13:00:00Z"
 
 
 def _read_table(cache: Path, table: str) -> pa.Table:
@@ -77,7 +78,7 @@ def test_cache_rows_keys_and_values():
     rows = cache_rows(_results_file(T0, session=SESSION, rig=RIG), session_id="s1", asset_name="a1", location="loc")
     assert set(rows) == set(TABLES)
     (session,) = rows["sessions"]
-    run_id = f"s1@{T0.isoformat()}"
+    run_id = f"s1@{Z0}"
     assert session["run_id"] == run_id
     assert session["session_id"] == "s1"
     assert session["asset_name"] == "a1"
@@ -182,12 +183,12 @@ def test_compact_keeps_latest_run_per_session(tmp_path):
     manifest = read_manifest(tmp_path)
     for table in TABLES:
         assert len(manifest["tables"][table]) == 1
-        assert list((tmp_path / table).glob("*.parquet")) == [tmp_path / manifest["tables"][table][0]]
-    assert not any((tmp_path / p).exists() for p in old_parts)
+    assert all((tmp_path / p).exists() for p in old_parts)
+    assert {item["path"] for item in manifest["retired"]} == old_parts
     sessions = _read_table(tmp_path, "sessions").to_pylist()
     run_ids = {row["session_id"]: row["run_id"] for row in sessions}
     assert len(sessions) == 2
-    assert run_ids == {"s1": f"s1@{T1.isoformat()}", "s2": f"s2@{T0.isoformat()}"}
+    assert run_ids == {"s1": f"s1@{Z1}", "s2": f"s2@{Z0}"}
     results = _read_table(tmp_path, "results").to_pylist()
     assert len(results) == 4
     assert {row["run_id"] for row in results} == set(run_ids.values())
@@ -216,11 +217,114 @@ def test_build_cache_over_two_folders(tmp_path):
     build_cache([named, str(tmp_path / "asset_two")], tmp_path / "cache")
     sessions = {row["asset_name"]: row for row in _read_table(tmp_path / "cache", "sessions").to_pylist()}
     assert set(sessions) == {"asset_one", "asset_two"}
-    assert sessions["asset_one"]["session_id"] == SESSION["session_name"]
+    assert sessions["asset_one"]["session_id"] == "asset_one"
     assert sessions["asset_two"]["session_id"] == "asset_two"
-    assert sessions["asset_one"]["location"] == str(named)
-    assert sessions["asset_two"]["location"] == str(tmp_path / "asset_two" / RESULTS_FOLDER)
+    assert sessions["asset_one"]["location"] == "asset_one/contraqctor_qc"
+    assert sessions["asset_two"]["location"] == "asset_two/contraqctor_qc"
     assert _read_table(tmp_path / "cache", "results").num_rows == 4
+
+
+@pytest.mark.parametrize(("behavior", "logs"), [("behavior", "Logs"), ("Behavior", "logs")])
+def test_build_cache_rig_layout_gives_asset_name(tmp_path, behavior, logs):
+    folder = _write_folder(tmp_path / "123456_2026-01-01" / behavior / logs, _results_file(T0, session=SESSION))
+    build_cache([folder], tmp_path / "cache")
+    (session,) = _read_table(tmp_path / "cache", "sessions").to_pylist()
+    assert session["asset_name"] == "123456_2026-01-01"
+    assert session["session_id"] == "123456_2026-01-01"
+    assert session["location"] == "123456_2026-01-01/contraqctor_qc"
+
+
+def test_build_cache_logs_outside_behavior_is_its_own_asset(tmp_path):
+    folder = _write_folder(tmp_path / "asset" / "other" / "Logs", _results_file(T0))
+    build_cache([folder], tmp_path / "cache")
+    (session,) = _read_table(tmp_path / "cache", "sessions").to_pylist()
+    assert session["asset_name"] == "Logs"
+
+
+def test_error_run_and_later_run_share_session_id(tmp_path):
+    asset = tmp_path / "123456_2026-01-01" / "behavior" / "Logs"
+    _write_folder(asset, _results_file(T0))
+    build_cache([asset], tmp_path / "cache")
+    (asset / RESULTS_FOLDER / RESULTS_FILE).write_text(
+        _results_file(T1, session=SESSION).model_dump_json(), encoding="utf-8"
+    )
+    build_cache([asset], tmp_path / "cache")
+    sessions = _read_table(tmp_path / "cache", "sessions").to_pylist()
+    assert {row["session_id"] for row in sessions} == {"123456_2026-01-01"}
+    compact_cache(tmp_path / "cache")
+    (kept,) = _read_table(tmp_path / "cache", "sessions").to_pylist()
+    assert kept["run_id"] == f"123456_2026-01-01@{Z1}"
+    assert kept["session_name"] == SESSION["session_name"]
+
+
+def test_build_cache_custom_session_id_and_location(tmp_path):
+    folder = _write_folder(tmp_path / "asset_one", _results_file(T0, session=SESSION))
+    seen = {}
+
+    def session_id(results, asset_name):
+        seen["session_id"] = (results.created, asset_name)
+        return results.session["session_name"]
+
+    def location(asset_name, qc_folder):
+        seen["location"] = (asset_name, qc_folder)
+        return f"s3://bucket/{asset_name}"
+
+    build_cache([folder], tmp_path / "cache", session_id=session_id, location=location)
+    (session,) = _read_table(tmp_path / "cache", "sessions").to_pylist()
+    assert session["session_id"] == SESSION["session_name"]
+    assert session["location"] == "s3://bucket/asset_one"
+    assert seen == {"session_id": (T0, "asset_one"), "location": ("asset_one", folder)}
+
+
+def test_run_id_uses_created_as_written(tmp_path):
+    created = datetime.datetime(2026, 1, 1, 13, 0, 0, 123456, tzinfo=UTC)
+    results = _results_file(created)
+    rows = cache_rows(results, session_id="s1", asset_name="a1", location="loc")
+    run_id = rows["sessions"][0]["run_id"]
+    assert run_id.split("@")[1] == json.loads(results.model_dump_json())["created"]
+    assert run_id.endswith("Z")
+
+
+def test_naive_session_date_is_null():
+    session = {**SESSION, "date": "2026-01-01T12:00:00"}
+    rows = cache_rows(_results_file(T0, session=session), session_id="s1", asset_name="a1", location="loc")
+    assert rows["sessions"][0]["session_date"] is None
+    offset = {**SESSION, "date": "2026-01-01T14:00:00+02:00"}
+    rows = cache_rows(_results_file(T0, session=offset), session_id="s1", asset_name="a1", location="loc")
+    assert rows["sessions"][0]["session_date"] == datetime.datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+
+def test_read_manifest_retired_defaults_to_empty(tmp_path):
+    assert read_manifest(tmp_path)["retired"] == []
+    (tmp_path / "manifest.json").write_text(json.dumps({"format_version": 1, "tables": {}}), encoding="utf-8")
+    assert read_manifest(tmp_path)["retired"] == []
+
+
+def test_compact_retires_then_deletes_old_parts(tmp_path):
+    append_to_cache(tmp_path, [(_results_file(T0), "s1", "a1", "loc")])
+    append_to_cache(tmp_path, [(_results_file(T1), "s1", "a1", "loc")])
+    first_parts = {p for table in TABLES for p in read_manifest(tmp_path)["tables"][table]}
+    compact_cache(tmp_path)
+    manifest = read_manifest(tmp_path)
+    retired = {item["path"]: item["retired"] for item in manifest["retired"]}
+    assert set(retired) == first_parts
+    assert all(datetime.datetime.fromisoformat(stamp).tzinfo is not None for stamp in retired.values())
+    assert all((tmp_path / p).exists() for p in first_parts)
+
+    first_merged = {p for table in TABLES for p in manifest["tables"][table]}
+    compact_cache(tmp_path)
+    assert all((tmp_path / p).exists() for p in first_parts | first_merged)
+
+    second_merged = {p for table in TABLES for p in read_manifest(tmp_path)["tables"][table]}
+    compact_cache(tmp_path, retire_after=datetime.timedelta(0))
+    manifest = read_manifest(tmp_path)
+    assert not any((tmp_path / p).exists() for p in first_parts | first_merged)
+    assert {item["path"] for item in manifest["retired"]} == second_merged
+    assert all((tmp_path / p).exists() for p in second_merged)
+    for table in TABLES:
+        (part,) = manifest["tables"][table]
+        assert (tmp_path / part).exists()
+    assert _read_table(tmp_path, "sessions").num_rows == 1
 
 
 def test_import_without_pyarrow(monkeypatch, tmp_path):

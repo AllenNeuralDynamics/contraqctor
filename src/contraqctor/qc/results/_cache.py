@@ -5,6 +5,10 @@ The cache is a folder holding one sub-folder per table (``sessions``, ``results`
 table, relative to the cache folder and ``/``-separated. Parts are appended by
 :func:`append_to_cache` and merged by :func:`compact_cache`; both write the parts
 before the manifest, so a reader that follows the manifest never sees a missing part.
+:func:`compact_cache` does not delete the parts it replaces at once: it lists them
+under ``retired`` in the manifest and deletes them on a later call, so a reader still
+holding the previous manifest can finish. Anyone copying a cache (for example to an
+object store) must copy the part files before ``manifest.json``.
 
 Paths may be ``str``, ``os.PathLike`` or any pathlib-like object (for example an
 fsspec-backed ``UPath``); only ``/``, ``mkdir``, ``exists``, ``read_text``,
@@ -16,13 +20,17 @@ Writing and compacting need ``pyarrow`` (the ``contraqctor[cache]`` extra);
 
 import datetime
 import json
+import logging
 import secrets
 import typing as t
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from pathlib import Path
 
-from ._model import ResultEntry, ResultsFile
+from ._model import RESULTS_FOLDER, ResultEntry, ResultsFile
 from ._reader import _results_root, read_results
 from ._writer import _as_path
+
+logger = logging.getLogger("contraqctor.qc")
 
 __all__ = [
     "CACHE_FORMAT_VERSION",
@@ -35,6 +43,7 @@ __all__ = [
 
 CACHE_FORMAT_VERSION = 1
 MANIFEST_FILE = "manifest.json"
+RETIRE_AFTER = datetime.timedelta(hours=24)
 TABLES = ("sessions", "results", "metrics")
 
 _STRING, _INT32, _FLOAT64, _TIMESTAMP = "string", "int32", "float64", "timestamp"
@@ -132,13 +141,16 @@ def _text(value: t.Any) -> t.Optional[str]:
 
 
 def _timestamp(value: t.Any) -> t.Optional[datetime.datetime]:
-    """Parse a timestamp, assuming UTC when it has no timezone.
+    """Parse a timezone-aware timestamp.
+
+    A timestamp without a timezone is not assumed to be UTC: it gives None.
 
     Args:
         value: A datetime, an ISO 8601 string, or anything else.
 
     Returns:
-        The timestamp in UTC, or None if ``value`` is not a datetime or a parsable string.
+        The timestamp in UTC, or None if ``value`` is not a timezone-aware datetime or
+        a parsable string with an offset.
     """
     if isinstance(value, str):
         try:
@@ -147,8 +159,8 @@ def _timestamp(value: t.Any) -> t.Optional[datetime.datetime]:
             return None
     if not isinstance(value, datetime.datetime):
         return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=datetime.timezone.utc)
+    if value.tzinfo is None or value.utcoffset() is None:
+        return None
     return value.astimezone(datetime.timezone.utc)
 
 
@@ -160,6 +172,11 @@ def _metric_value(value: t.Any) -> t.Optional[float]:
 def _instance(entry: ResultEntry) -> str:
     """Return the ``/``-joined instance keys of a result, empty when it has none."""
     return "/".join(entry.stream.instance) if entry.stream is not None else ""
+
+
+def _created_text(results: ResultsFile) -> str:
+    """Return ``created`` exactly as it is written to ``results.json`` (UTC, ending in ``Z``)."""
+    return results.model_dump(mode="json", include={"created"})["created"]
 
 
 def cache_rows(
@@ -175,8 +192,10 @@ def cache_rows(
 
     Returns:
         The rows of the ``sessions``, ``results`` and ``metrics`` tables, by table name.
+        The ``run_id`` of every row is ``"{session_id}@{created}"``, with ``created`` as
+        written in ``results.json``.
     """
-    run_id = f"{session_id}@{results.created.isoformat()}"
+    run_id = f"{session_id}@{_created_text(results)}"
     session = results.session or {}
     rig = results.rig or {}
     contract = results.contract
@@ -248,15 +267,22 @@ def read_manifest(cache_dir: t.Any) -> dict[str, t.Any]:
 
     Returns:
         The manifest: ``format_version``, ``tables`` (the part paths of each table,
-        relative to the cache folder) and ``updated`` (ISO 8601 UTC string, None for a
-        new cache), plus any other keys found in the file.
+        relative to the cache folder), ``updated`` (ISO 8601 UTC string, None for a
+        new cache) and ``retired`` (parts replaced by a compaction and not yet deleted,
+        as ``{"path": ..., "retired": ISO 8601 UTC string}``; empty when absent), plus any
+        other keys found in the file.
 
     Raises:
         ValueError: If the manifest has an unknown ``format_version``.
     """
     path = _as_path(cache_dir) / MANIFEST_FILE
     if not path.exists():
-        return {"format_version": CACHE_FORMAT_VERSION, "tables": {table: [] for table in TABLES}, "updated": None}
+        return {
+            "format_version": CACHE_FORMAT_VERSION,
+            "tables": {table: [] for table in TABLES},
+            "updated": None,
+            "retired": [],
+        }
     manifest = json.loads(path.read_text(encoding="utf-8"))
     version = manifest.get("format_version")
     if version != CACHE_FORMAT_VERSION:
@@ -265,6 +291,7 @@ def read_manifest(cache_dir: t.Any) -> dict[str, t.Any]:
     for table in TABLES:
         tables.setdefault(table, [])
     manifest.setdefault("updated", None)
+    manifest.setdefault("retired", [])
     return manifest
 
 
@@ -378,15 +405,50 @@ def _latest_runs(sessions: t.Any) -> set[str]:
     return {run_id for _, run_id in latest.values()}
 
 
-def compact_cache(cache_dir: t.Any) -> None:
+def _expired(manifest: dict[str, t.Any], now: datetime.datetime, retire_after: datetime.timedelta) -> list[str]:
+    """Split off the retired parts old enough to delete, keeping the others in the manifest.
+
+    A retired part that a table lists again, or whose retirement time cannot be read,
+    is never deleted.
+
+    Args:
+        manifest: The manifest; its ``retired`` list is updated in place.
+        now: The current UTC time.
+        retire_after: How long a part stays retired before it is deleted.
+
+    Returns:
+        The paths of the parts to delete.
+    """
+    listed = {part for table in TABLES for part in manifest["tables"][table]}
+    expired: list[str] = []
+    remaining: list[t.Any] = []
+    for item in manifest["retired"]:
+        path = item.get("path") if isinstance(item, dict) else None
+        retired = _timestamp(item.get("retired")) if isinstance(item, dict) else None
+        if isinstance(path, str) and retired is not None and path not in listed and now - retired >= retire_after:
+            expired.append(path)
+        elif isinstance(path, str) and path in listed:
+            continue
+        else:
+            remaining.append(item)
+    manifest["retired"] = remaining
+    return expired
+
+
+def compact_cache(cache_dir: t.Any, *, retire_after: datetime.timedelta = RETIRE_AFTER) -> None:
     """Merge the parts of each table into one, keeping only the latest run of each session.
 
     The latest run of a session is the one with the greatest ``created``; a run found in
     several parts is kept from the first of them only. The merged parts are written
-    first, then the manifest is rewritten to list only them, then the old parts are deleted.
+    first, then the manifest is rewritten to list only them. The replaced parts are not
+    deleted: they are added to the manifest's ``retired`` list, and deleted by a later
+    call once they have been retired for at least ``retire_after``. This gives readers
+    that loaded the previous manifest time to finish.
 
     Args:
         cache_dir: The cache folder: a ``str``, ``os.PathLike`` or pathlib-like object.
+        retire_after: How long a replaced part is kept before a later compaction deletes
+            it. Defaults to 24 hours.
 
     Raises:
         ImportError: If pyarrow is not installed.
@@ -395,6 +457,7 @@ def compact_cache(cache_dir: t.Any) -> None:
     pa, _, pc = _pyarrow()
     root = _as_path(cache_dir)
     manifest = read_manifest(root)
+    now = datetime.datetime.now(datetime.timezone.utc)
     old_parts = {table: list(manifest["tables"][table]) for table in TABLES}
     sessions = pa.concat_tables(
         [_read_part(root, part, _schema(pa, "sessions")) for part in old_parts["sessions"]]
@@ -416,26 +479,64 @@ def compact_cache(cache_dir: t.Any) -> None:
         new_parts[table] = _write_part(root, table, stem, merged)
     for table in TABLES:
         manifest["tables"][table] = [new_parts[table]]
-    _write_manifest(root, manifest)
+    expired = _expired(manifest, now, retire_after)
+    stamp = now.isoformat()
     for table in TABLES:
         for part in old_parts[table]:
-            if part == new_parts[table]:
-                continue
-            path = _resolve(root, part)
+            if part != new_parts[table]:
+                manifest["retired"].append({"path": part, "retired": stamp})
+    _write_manifest(root, manifest)
+    for part in expired:
+        path = _resolve(root, part)
+        try:
             if path.exists():
                 path.unlink()
+        except OSError as error:
+            logger.warning("Could not delete the retired cache part %s: %s.", part, error)
 
 
-def build_cache(folders: Iterable[t.Any], cache_dir: t.Any) -> None:
+def _asset_name(root: t.Any) -> str:
+    """Return the name of the data asset a ``contraqctor_qc`` folder belongs to.
+
+    It is the name of the folder holding ``contraqctor_qc``, except in the rig layout
+    ``<asset>/behavior/Logs/contraqctor_qc`` (names matched case-insensitively), where it
+    is the name of the folder above ``behavior``.
+
+    Args:
+        root: The ``contraqctor_qc`` folder.
+
+    Returns:
+        The asset name.
+    """
+    parent = root.parent
+    grandparent = parent.parent
+    if parent.name.lower() == "logs" and grandparent.name.lower() == "behavior" and grandparent.parent.name:
+        return grandparent.parent.name
+    return parent.name
+
+
+def build_cache(
+    folders: Iterable[t.Any],
+    cache_dir: t.Any,
+    *,
+    session_id: t.Optional[Callable[[ResultsFile, str], str]] = None,
+    location: t.Optional[Callable[[str, Path], str]] = None,
+) -> None:
     """Add the results of many ``contraqctor_qc`` folders to a cache as one new part per table.
 
-    The asset name of a folder is the name of its parent; the session id is the
-    ``session_name`` of the session metadata, or the asset name when there is none; the
-    location is the ``contraqctor_qc`` folder path as a string.
+    The asset name of a folder is the name of the folder holding ``contraqctor_qc``; in the
+    rig layout ``<asset>/behavior/Logs/contraqctor_qc`` it is the name of the folder above
+    ``behavior``. By default the session id is the asset name, so every run of an asset,
+    with or without session metadata, has the same session id, and the location is
+    ``"{asset_name}/contraqctor_qc"``, relative to the root that holds the assets.
 
     Args:
         folders: ``contraqctor_qc`` folders or their parents.
         cache_dir: The cache folder: a ``str``, ``os.PathLike`` or pathlib-like object.
+        session_id: Gives the session id from the results and the asset name.
+            Defaults to the asset name.
+        location: Gives the location from the asset name and the ``contraqctor_qc``
+            folder. Defaults to ``"{asset_name}/contraqctor_qc"``.
 
     Raises:
         ImportError: If pyarrow is not installed.
@@ -445,8 +546,8 @@ def build_cache(folders: Iterable[t.Any], cache_dir: t.Any) -> None:
     for folder in folders:
         root = _results_root(folder)
         results = read_results(root)
-        asset_name = root.parent.name
-        session_name = (results.session or {}).get("session_name")
-        session_id = str(session_name) if session_name else asset_name
-        entries.append((results, session_id, asset_name, str(root)))
+        asset_name = _asset_name(root)
+        sid = session_id(results, asset_name) if session_id is not None else asset_name
+        where = location(asset_name, root) if location is not None else f"{asset_name}/{RESULTS_FOLDER}"
+        entries.append((results, sid, asset_name, where))
     append_to_cache(cache_dir, entries)

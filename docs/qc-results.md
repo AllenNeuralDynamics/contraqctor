@@ -78,9 +78,16 @@ compact_cache("qc_cache")  # optional: merge parts, keep the latest run of each 
 manifest = read_manifest("qc_cache")
 ```
 
-The cache folder holds a `manifest.json` and one folder per table with Parquet part files. The manifest has `format_version`, `updated`, and `tables`, which lists the part files of each table relative to the cache folder. Read only the parts the manifest lists. `append_to_cache` adds parts and `compact_cache` merges them, and both write the parts before the manifest.
+The cache folder holds a `manifest.json` and one folder per table with Parquet part files. The manifest has `format_version`, `updated`, `tables`, which lists the part files of each table relative to the cache folder, and `retired`. Read only the parts the manifest lists. `append_to_cache` adds parts and `compact_cache` merges them, and both write the parts before the manifest. Anything that copies or uploads a cache, for example to S3, must likewise sync the part files before `manifest.json`.
 
-`build_cache` takes the asset name from the name of the folder that holds `contraqctor_qc`. The session id is the `session_name` from the session metadata, or the asset name when there is none. A run is identified by `run_id = "{session_id}@{created}"`.
+`compact_cache` does not delete the parts it replaces right away, so a reader that loaded the previous manifest can still read them. It lists them under `retired` as `{"path": ..., "retired": <ISO 8601 UTC time>}`. A later `compact_cache` call deletes the parts that have been retired for at least `retire_after` (default 24 hours).
+
+`build_cache` takes the asset name from the name of the folder that holds `contraqctor_qc`. In the rig layout `<asset>/behavior/Logs/contraqctor_qc` it uses the folder above `behavior`; `behavior` and `Logs` are matched case-insensitively. By default:
+
+- The session id is the asset name, so a run without session metadata (for example one that errored early) and a later successful run of the same asset have the same session id, and compaction keeps only the later one. Pass `session_id=lambda results, asset_name: ...` to choose another id.
+- The location is `"{asset_name}/contraqctor_qc"`, relative to the data root that holds the assets. A browser builds the URL of a results folder from the data root plus `asset_name`. Pass `location=lambda asset_name, folder: ...` to store something else, such as a full URL; `folder` is the `contraqctor_qc` folder.
+
+A run is identified by `run_id = "{session_id}@{created}"`, where `created` is written exactly as in `results.json` (UTC, ending in `Z`). `session_date` is null when the session date has no timezone offset.
 
 | Table | Columns |
 | --- | --- |
