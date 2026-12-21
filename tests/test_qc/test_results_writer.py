@@ -299,6 +299,21 @@ def test_write_succeeds_when_assets_folder_cannot_be_removed(tmp_path, monkeypat
     assert "in use" in caplog.text
 
 
+def test_write_succeeds_when_old_assets_cannot_be_deleted(tmp_path, monkeypatch, caplog):
+    # An object store whose credentials may write but not delete: the old artifacts stay, the new ones replace them.
+    write_results([_asset_result()], tmp_path)
+
+    def refuse(self, missing_ok=False):
+        raise PermissionError("no s3:DeleteObject")
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    with caplog.at_level(logging.WARNING):
+        out = write_results([_asset_result()], tmp_path)
+    (entry,) = _load(out).results
+    assert (out / entry.artifacts[0].path).is_file()
+    assert "no s3:DeleteObject" in caplog.text
+
+
 def _example_module():
     spec = importlib.util.spec_from_file_location(
         "generate_contraqctor_qc_example", FIXTURES / "generate_contraqctor_qc_example.py"
