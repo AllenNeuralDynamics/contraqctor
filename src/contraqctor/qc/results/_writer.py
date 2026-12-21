@@ -319,32 +319,27 @@ def _remove_tree(path: t.Any) -> None:
     """Delete a folder and everything in it, or a file, using only the pathlib API.
 
     Removing an emptied folder may fail without harm: object stores have no empty
-    prefixes, so ``FileNotFoundError`` and ``NotADirectoryError`` are ignored. A
-    ``PermissionError`` (a folder held open on Windows, or object-store credentials
-    that may write but not delete) is logged once as a warning and the rest is left in
-    place: the files written next replace those with the same name, and
-    ``results.json`` lists only the new ones.
+    prefixes, so ``FileNotFoundError`` and ``NotADirectoryError`` are ignored, and a
+    ``PermissionError`` (for example a folder held open on Windows) is logged as a
+    warning and left in place.
 
     Args:
         path: The folder (or file) to delete.
     """
-    try:
-        _delete_tree(path)
-    except PermissionError as error:
-        logger.warning("Could not delete %s: %s; leaving the old files in place.", path, error)
-
-
-def _delete_tree(path: t.Any) -> None:
-    """Delete a folder and everything in it, or a file; a ``PermissionError`` propagates."""
     if not path.is_dir():
         path.unlink()
         return
     for child in path.iterdir():
-        _delete_tree(child)
+        if child.is_dir():
+            _remove_tree(child)
+        else:
+            child.unlink()
     try:
         path.rmdir()
     except (FileNotFoundError, NotADirectoryError):
         pass
+    except PermissionError as error:
+        logger.warning("Could not remove the folder %s: %s; leaving it in place.", path, error)
 
 
 @t.overload
