@@ -1,6 +1,6 @@
 import numpy as np
 import pandas as pd
-from matplotlib import pyplot as plt
+from matplotlib.figure import Figure
 from typing_extensions import override
 
 from ...contract.harp import HarpDevice
@@ -85,16 +85,17 @@ class HarpEnvironmentSensorTestSuite(HarpDeviceTypeTestSuite):
         metrics["max"] = max_temp = self.data["temperature"].max()
         metrics["mean"] = self.data["temperature"].mean()
 
-        fig = plt.figure(figsize=(10, 4))
-        plt.plot(self.data.index, self.data["temperature"], label="Temperature (°C)")
-        plt.axhline(self.temperature_limit[0], color="r", linestyle="--", label="Min Expected Temp")
-        plt.axhline(self.temperature_limit[1], color="g", linestyle="--", label="Max Expected Temp")
-        plt.title("Temperature Over Time")
-        plt.xlabel("Time")
-        plt.ylabel("Temperature (°C)")
-        plt.legend()
-        plt.grid()
-        plt.tight_layout()
+        fig = Figure(figsize=(10, 4))
+        ax = fig.add_subplot()
+        ax.plot(self.data.index, self.data["temperature"], label="Temperature (°C)")
+        ax.axhline(self.temperature_limit[0], color="r", linestyle="--", label="Min Expected Temp")
+        ax.axhline(self.temperature_limit[1], color="g", linestyle="--", label="Max Expected Temp")
+        ax.set_title("Temperature Over Time")
+        ax.set_xlabel("Time")
+        ax.set_ylabel("Temperature (°C)")
+        ax.legend()
+        ax.grid()
+        fig.tight_layout()
 
         context = ContextExportableObj.as_context(fig)
         context.update(metrics)
@@ -118,16 +119,17 @@ class HarpEnvironmentSensorTestSuite(HarpDeviceTypeTestSuite):
         metrics["max"] = max_humidity = self.data["humidity"].max()
         metrics["mean"] = self.data["humidity"].mean()
 
-        fig = plt.figure(figsize=(10, 4))
-        plt.plot(self.data.index, self.data["humidity"], label="Humidity (%)", color="orange")
-        plt.axhline(self.humidity_limit[0], color="r", linestyle="--", label="Min Expected Humidity")
-        plt.axhline(self.humidity_limit[1], color="g", linestyle="--", label="Max Expected Humidity")
-        plt.title("Humidity Over Time")
-        plt.xlabel("Time")
-        plt.ylabel("Humidity (%)")
-        plt.legend()
-        plt.grid()
-        plt.tight_layout()
+        fig = Figure(figsize=(10, 4))
+        ax = fig.add_subplot()
+        ax.plot(self.data.index, self.data["humidity"], label="Humidity (%)", color="orange")
+        ax.axhline(self.humidity_limit[0], color="r", linestyle="--", label="Min Expected Humidity")
+        ax.axhline(self.humidity_limit[1], color="g", linestyle="--", label="Max Expected Humidity")
+        ax.set_title("Humidity Over Time")
+        ax.set_xlabel("Time")
+        ax.set_ylabel("Humidity (%)")
+        ax.legend()
+        ax.grid()
+        fig.tight_layout()
 
         context = ContextExportableObj.as_context(fig)
         context.update(metrics)

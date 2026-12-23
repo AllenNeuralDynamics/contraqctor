@@ -370,7 +370,7 @@ class TestHtmlReporterSerialization:
             content = output_path.read_text()
             assert "data:image/png;base64," in content
 
-    def test_no_serialization_shows_raw_context(self):
+    def test_no_serialization_omits_artifacts(self):
         pytest.importorskip("matplotlib")
         import matplotlib.pyplot as plt
 
@@ -398,4 +398,4 @@ class TestHtmlReporterSerialization:
             assert output_path.exists()
             content = output_path.read_text()
             assert "data:image/png;base64," not in content
-            assert "ContextExportableObj" in content
+            assert "test_with_image" in content

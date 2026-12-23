@@ -1,17 +1,21 @@
 import abc
+import tempfile
 import typing as t
+import warnings
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-import jinja2
 import rich.markup
 import rich.progress
 from rich.console import Console
 from rich.syntax import Syntax
 
-from contraqctor.qc.base import Result, ResultsStatistics, Status, _TaggedResult
+from contraqctor.qc.base import Result, Status, _TaggedResult
 from contraqctor.qc.serializers import ContextExportableObjSerializer
+
+if t.TYPE_CHECKING:
+    from contraqctor.qc.results import CodecRegistry
 
 try:
     __version__ = version("contraqctor")
@@ -227,11 +231,21 @@ class ConsoleReporter(Reporter):
 class HtmlReporter(Reporter):
     """Reporter that generates HTML output for test results.
 
+    The results are written as a results folder (a temporary folder) and the
+    page is rendered from it with :func:`contraqctor.qc.results.render_report`, so it shows
+    the same data as a results folder read later.
+
     Args:
         output_path: Path where the HTML report should be written.
-        template_dir: Optional directory containing custom Jinja2 templates.
+        template_dir: Optional directory containing a custom ``results_report.html`` Jinja2 template.
         default_group_name: Name to use for ungrouped tests.
-        serializer: Optional custom ContextExportableObjSerializer instance.
+        serializer: Deprecated and unused; passing it emits a ``DeprecationWarning``.
+            Artifacts are now encoded by the codecs of ``registry``.
+        registry: Codecs (:class:`contraqctor.qc.results.CodecRegistry`) used to encode
+            artifacts. Defaults to :func:`contraqctor.qc.results.default_registry`.
+
+    Images are embedded in the page; other artifacts are copied to
+    ``<output stem>_assets/`` next to the output file and linked from it.
     """
 
     def __init__(
@@ -240,19 +254,24 @@ class HtmlReporter(Reporter):
         template_dir: t.Optional[t.Union[str, Path]] = None,
         default_group_name: str = "Ungrouped",
         serializer: t.Optional[ContextExportableObjSerializer] = None,
+        registry: t.Optional["CodecRegistry"] = None,
     ):
         self.output_path = Path(output_path)
         self.default_group_name = default_group_name
+        if serializer is not None:
+            warnings.warn(
+                "HtmlReporter's serializer is ignored: artifacts are now encoded by codecs "
+                "(contraqctor.qc.results.CodecRegistry); pass registry= instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         self.serializer = serializer or ContextExportableObjSerializer()
+        self.registry = registry
 
         if template_dir:
             self.template_dir = Path(template_dir)
         else:
             self.template_dir = Path(__file__).parent / "templates"
-
-        self.env = jinja2.Environment(
-            loader=jinja2.FileSystemLoader(str(self.template_dir)), autoescape=jinja2.select_autoescape(["html", "xml"])
-        )
 
     def report_results(
         self,
@@ -273,69 +292,29 @@ class HtmlReporter(Reporter):
             render_description: Whether to include test descriptions.
             render_traceback: Whether to include tracebacks for errors.
             render_message: Whether to include test result messages.
-            serialize_context_exportable_obj: Whether to serialize ContextExportableObj instances.
+            serialize_context_exportable_obj: Whether to show the artifacts (images embedded
+                as ``data:`` URIs).
         """
-        template = self.env.get_template("report.html")
+        from contraqctor.qc.results import render_report, write_results
 
-        results = _normalize_results(results)
+        grouped: dict[str | None, list[Result]] = {}
+        for tagged in _normalize_results(results):
+            grouped.setdefault(tagged.group, []).append(tagged.result)
 
-        grouped_results = []
-        for group, test_results in _TaggedResult.group_by_group(results):
-            group_name = group or self.default_group_name
-            group_stats = ResultsStatistics.from_results([tr.result for tr in test_results])
-
-            # Group by suite within the group
-            suites: dict[str, list[dict]] = {}
-            for tr in test_results:
-                suite_name = tr.suite.name
-                if suite_name not in suites:
-                    suites[suite_name] = []
-
-                # Serialize context if requested
-                context = tr.result.context
-                if serialize_context_exportable_obj and context is not None:
-                    context = self.serializer.serialize_as_bytes(context)
-
-                suites[suite_name].append(
-                    {
-                        "result": tr.result,
-                        "suite_name": suite_name,
-                        "serialized_context": context,
-                    }
-                )
-
-            grouped_results.append(
-                {
-                    "name": group_name,
-                    "statistics": group_stats,
-                    "suites": suites,
-                    "results": [
-                        {
-                            "result": tr.result,
-                            "suite_name": tr.suite.name,
-                            "serialized_context": self.serializer.serialize_as_bytes(tr.result.context)
-                            if serialize_context_exportable_obj and tr.result.context is not None
-                            else tr.result.context,
-                        }
-                        for tr in test_results
-                    ],
-                }
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = write_results(grouped, tmp, registry=self.registry)
+            render_report(
+                folder,
+                self.output_path,
+                assets_dir=self.output_path.parent / f"{self.output_path.stem}_assets",
+                default_group_name=self.default_group_name,
+                template_dir=self.template_dir,
+                render_message=render_message,
+                render_description=render_description,
+                render_traceback=render_traceback,
+                render_context=render_context,
+                render_artifacts=serialize_context_exportable_obj,
             )
-
-        html_content = template.render(
-            groups=grouped_results,
-            statistics=ResultsStatistics.from_results([tr.result for tr in results]),
-            status_color=STATUS_COLOR,
-            render_context=render_context,
-            render_description=render_description,
-            render_traceback=render_traceback,
-            render_message=render_message,
-            serialize_context_exportable_obj=serialize_context_exportable_obj,
-            version=__version__,
-            timestamp=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
-        )
-
-        self.output_path.write_text(html_content, encoding="utf-8")
 
 
 def _normalize_results(

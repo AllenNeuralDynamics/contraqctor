@@ -3,9 +3,11 @@
 from unittest.mock import Mock
 
 import cv2
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib.figure import Figure
 
 from contraqctor.qc.base import Status
 from contraqctor.qc.camera import CameraTestSuite
@@ -318,3 +320,12 @@ class TestCameraTestSuite:
         result = suite.test_histogram_and_create_asset()
         assert result.status == Status.SKIPPED
         assert "No video data available" in result.message
+
+    @pytest.mark.parametrize("method", ["test_histogram_and_create_asset", "test_create_pixel_saturation_visualizer"])
+    def test_figures_built_without_pyplot(self, valid_metadata, method):
+        """Figures are plain Figure objects and are not registered with pyplot."""
+        suite = CameraTestSuite(MockCamera(data=MockCameraData(metadata=valid_metadata)))
+        plt.close("all")
+        result = getattr(suite, method)()
+        assert isinstance(result.context["asset"].asset, Figure)
+        assert plt.get_fignums() == []

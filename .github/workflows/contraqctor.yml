@@ -55,6 +55,9 @@ jobs:
       - name: Run pytest
         run: uv run pytest --cov contraqctor
 
+      - name: Validate the AIND export against aind-data-schema
+        run: uv run --with "aind-data-schema>=2.9,<3" pytest tests/test_qc/test_export_aind.py --no-cov
+
       - name: Build
         run: uv build
 
