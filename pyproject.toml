@@ -49,8 +49,7 @@ Changelog = "https://github.com/AllenNeuralDynamics/contraqctor/releases"
 dev = ['codespell', 'pytest', 'pytest-cov', 'pytest-env', 'ruff', 'interrogate', 'pyright', 'pyarrow>=15', 'universal-pathlib>=0.3.11']
 
 docs = [
-    'mkdocs',
-    'mkdocs-material',
+    'zensical',
     'mkdocstrings[python]',
     'pymdown-extensions',
     'ruff',
@@ -70,7 +69,7 @@ mccabe = { max-complexity = 14 }
 pydocstyle = { convention = 'google' }
 
 [tool.codespell]
-skip = '.git,*.pdf,*.svg,./bonsai,*.bonsai,./docs/_build,uv.lock'
+skip = '.git,*.pdf,*.svg,./bonsai,*.bonsai,./docs/_build,./site,uv.lock'
 ignore-words-list = 'nd'
 
 [tool.pytest.ini_options]
