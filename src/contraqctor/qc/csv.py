@@ -15,13 +15,12 @@ class CsvTestSuite(Suite):
 
     Examples:
         ```python
-        from contraqctor.contract.csv import Csv, CsvParams
+        from contraqctor.contract.csv import Csv
         from contraqctor.qc.csv import CsvTestSuite
         from contraqctor.qc.base import Runner
 
         # Create and load a CSV data stream
-        params = CsvParams(path="data/measurements.csv")
-        csv_stream = Csv("measurements", reader_params=params).load()
+        csv_stream = Csv("data/measurements.csv").load()
 
         # Create and run the test suite
         suite = CsvTestSuite(csv_stream)
@@ -61,7 +60,7 @@ class CsvTestSuite(Suite):
         """
         Infer if the DataFrame was loaded from a CSV without headers.
         """
-        if not self.data_stream.reader_params.strict_header:
+        if not self.data_stream.strict_header:
             return self.skip_test("CSV was loaded with strict_header=False")
 
         df = self.data_stream.data

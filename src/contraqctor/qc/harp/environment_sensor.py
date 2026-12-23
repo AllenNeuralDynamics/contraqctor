@@ -26,7 +26,7 @@ class HarpEnvironmentSensorTestSuite(HarpDeviceTypeTestSuite):
         from contraqctor.qc.base import Runner
 
         # Create and load the environment sensor device
-        device = HarpDevice("environment", reader_params=params).load()
+        device = HarpDevice("EnvironmentSensor.harp").load()
 
         # Create the test suite with custom thresholds
         suite = HarpEnvironmentSensorTestSuite(device)

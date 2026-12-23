@@ -1,20 +1,23 @@
 """Tests for the harp contract module against an on-disk Harp dataset."""
 
+import re
 import struct
 
-import pandas as pd
 import pytest
+from harp.device.schema import create_device_module
 
 from contraqctor.contract import harp as harp_contract
+from contraqctor.contract.base import optional
+from contraqctor.contract.collection import Collection
 from contraqctor.contract.harp import (
     DeviceYmlByFile,
+    DeviceYmlByRegister0,
     DeviceYmlByUrl,
     DeviceYmlByWhoAmI,
     HarpDevice,
-    HarpDeviceParams,
     HarpRegister,
-    HarpRegisterParams,
 )
+from contraqctor.contract.mux import MapFromPaths
 
 DEVICE_YML = """\
 %YAML 1.1
@@ -90,10 +93,11 @@ def harp_dataset(tmp_path):
 
 
 def _load(root, **kwargs) -> HarpDevice:
-    params = HarpDeviceParams(path=root, device_yml_hint=DeviceYmlByFile(), **kwargs)
-    device = HarpDevice("Dev", reader_params=params)
-    device.load()
-    return device
+    return HarpDevice(root, device_yml_hint=DeviceYmlByFile(), **kwargs).load()
+
+
+def _module(root):
+    return create_device_module((root / "device.yml").read_bytes(), require_converters=False)
 
 
 class TestHarpDevice:
@@ -136,8 +140,10 @@ class TestHarpDevice:
 
     def test_register_read_params_override(self, harp_dataset):
         register = _load(harp_dataset)["LickState"]
-        df = register.read(HarpRegisterParams(keep_type=False, demux_bit_masks=True))
-        assert list(df.columns) == ["CHANNEL0", "CHANNEL1"]
+        assert list(register.data.columns) == ["message_type", "value"]
+        register.demux_bit_masks = True
+        assert not register.has_data
+        assert list(register.data.columns) == ["message_type", "CHANNEL0", "CHANNEL1"]
 
     def test_private_registers_are_never_exposed(self, harp_dataset):
         names = [r.name for r in _load(harp_dataset)]
@@ -155,9 +161,98 @@ class TestHarpDevice:
         with pytest.raises(FileNotFoundError):
             register.read()
 
-    def test_epoch(self, harp_dataset):
-        device = _load(harp_dataset, epoch=pd.Timestamp("1904-01-01").to_pydatetime())
-        assert isinstance(device["RawVoltage"].data.index, pd.DatetimeIndex)
+    def test_device_yml_by_register0(self, harp_dataset, monkeypatch):
+        seen = []
+
+        def fetch(who_am_i, release):
+            seen.append((who_am_i, release))
+            return DEVICE_YML.encode()
+
+        monkeypatch.setattr(harp_contract, "_fetch_yml_bytes_from_who_am_i", fetch)
+        device = HarpDevice(harp_dataset, device_yml_hint=DeviceYmlByRegister0()).load()
+        assert not device.has_error
+        assert seen == [(1234, "main")]
+
+
+def test_module_argument_is_used(harp_dataset):
+    mod = _module(harp_dataset)
+    dev = HarpDevice(harp_dataset, module=mod)
+    assert dev.device_module is mod and dev.dataset_reader.device_module is mod
+    assert dev.device_schema.whoAmI == mod.WHO_AM_I
+
+
+def test_module_without_any_schema_still_loads(harp_dataset):  # Review Focus 5
+    mod = _module(harp_dataset)
+    (harp_dataset / "device.yml").unlink()
+    dev = HarpDevice(harp_dataset, module=mod).load()
+    assert not dev.has_error and len(list(dev)) > 0
+    with pytest.raises(ValueError, match="schema"):
+        dev.device_schema
+
+
+def test_module_metadata_preferred_over_yml(harp_dataset):
+    yml = (harp_dataset / "device.yml").read_text()
+    mod = _module(harp_dataset)
+    mod.DEVICE_METADATA = yml
+    (harp_dataset / "device.yml").unlink()
+    assert HarpDevice(harp_dataset, module=mod).device_schema.whoAmI == mod.WHO_AM_I
+
+
+def test_no_module_and_no_yml_is_load_error(harp_dataset):
+    (harp_dataset / "device.yml").unlink()
+    assert HarpDevice(harp_dataset).load().has_error
+
+
+def test_registers_are_children(harp_dataset):
+    dev = HarpDevice(harp_dataset, name="dev")
+    reg = next(iter(dev))
+    assert reg.parent is dev and reg.resolved_name == f"dev::{reg.name}"
+    assert isinstance(reg, HarpRegister) and dev[reg.name] is reg
+
+
+def test_device_in_class_contract_and_map(harp_dataset):
+    class C(Collection):
+        dev = HarpDevice(harp_dataset.name)
+        many = MapFromPaths(factory=HarpDevice, include=[harp_dataset.name])
+
+    c = C(harp_dataset.parent)
+    assert [r.name for r in c.dev] == [r.name for r in c.many[harp_dataset.stem]]
+
+
+def test_settings_can_be_set_after_binding(harp_dataset):
+    class C(Collection):
+        dev = HarpDevice(harp_dataset.name)
+
+    c = C(harp_dataset.parent)
+    c.dev.decode_enums = False
+    assert C.dev.decode_enums is True and all(r.decode_enums is False for r in c.dev)
+
+
+def test_registers_by_attribute(harp_dataset):
+    dev = HarpDevice(harp_dataset)
+    reg = next(iter(dev))
+    snake = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", reg.name).lower()
+    assert getattr(dev, snake) is reg
+
+
+def test_optional_device_absent(tmp_path):
+    class C(Collection):
+        dev = optional(HarpDevice("Missing.harp"))
+
+    c = C(tmp_path).load_all()
+    assert c.dev.is_absent and list(c.dev) == [] and c.collect_errors() == []
+
+
+def test_describe_hooks(harp_dataset):
+    dev = HarpDevice(harp_dataset)
+    assert dev._describe_details() == {} and "module" in dev._settings()
+    dev.load()
+    assert dev._describe_details()["n_registers"] == len(list(dev))
+
+
+def test_register_exists_matches_files(harp_dataset):
+    dev = HarpDevice(harp_dataset)
+    assert {r.exists() for r in dev} == {True, False}  # fixture writes only some registers
 
 
 class _FakeResponse:
@@ -204,8 +299,7 @@ class TestDeviceYmlCaching:
 
         first = harp_contract.fetch_yml_from_who_am_i(1234)
         second = harp_contract.fetch_yml_from_who_am_i(1234)
-        params = HarpDeviceParams(path=harp_dataset, device_yml_hint=DeviceYmlByWhoAmI(who_am_i=1234))
-        HarpDevice("Dev", reader_params=params).load()
+        HarpDevice(harp_dataset, device_yml_hint=DeviceYmlByWhoAmI(who_am_i=1234)).load()
 
         assert len(calls) == 1
         assert first is not second
@@ -217,8 +311,7 @@ class TestDeviceYmlCaching:
         responses[url] = _FakeResponse(DEVICE_YML.encode())
 
         for _ in range(2):
-            params = HarpDeviceParams(path=harp_dataset, device_yml_hint=DeviceYmlByUrl(url=url))
-            device = HarpDevice("Dev", reader_params=params).load()
+            device = HarpDevice(harp_dataset, device_yml_hint=DeviceYmlByUrl(url=url)).load()
             assert device.device_schema.whoAmI == 1234
 
         assert calls == [url]

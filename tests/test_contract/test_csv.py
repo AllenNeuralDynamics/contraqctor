@@ -1,6 +1,6 @@
 import pandas as pd
 
-from contraqctor.contract.csv import Csv, CsvParams
+from contraqctor.contract.csv import Csv
 
 
 class TestCsv:
@@ -8,7 +8,7 @@ class TestCsv:
 
     def test_read_csv(self, csv_file):
         """Test reading a CSV file."""
-        csv_stream = Csv(name="test", reader_params=CsvParams(path=csv_file))
+        csv_stream = Csv(csv_file, name="test")
 
         data = csv_stream.read()
         assert isinstance(data, pd.DataFrame)
@@ -19,7 +19,7 @@ class TestCsv:
 
     def test_load_csv(self, csv_file):
         """Test loading a CSV file."""
-        csv_stream = Csv(name="test", reader_params=CsvParams(path=csv_file))
+        csv_stream = Csv(csv_file, name="test")
 
         csv_stream.load()
         assert csv_stream.has_data
@@ -28,7 +28,7 @@ class TestCsv:
 
     def test_with_index(self, csv_file):
         """Test reading a CSV file with a specific index."""
-        csv_stream = Csv(name="test", reader_params=CsvParams(path=csv_file, index="timestamp"))
+        csv_stream = Csv(csv_file, name="test", index="timestamp")
 
         data = csv_stream.read()
         assert data.index.name == "timestamp"
@@ -42,7 +42,7 @@ class TestCsv:
         df = pd.DataFrame(columns=["name", "value", "timestamp"])
         df.to_csv(file_path, index=False)
 
-        csv_stream = Csv(name="test", reader_params=CsvParams(path=file_path))
+        csv_stream = Csv(file_path, name="test")
 
         data = csv_stream.read()
         assert isinstance(data, pd.DataFrame)
@@ -55,10 +55,36 @@ class TestCsv:
         with open(file_path, "w") as f:
             f.write("a,b,c\n1,2,3\n4,5,6")
 
-        csv_stream = Csv(name="test", reader_params=CsvParams(path=file_path, strict_header=False))
+        csv_stream = Csv(file_path, name="test", strict_header=False)
 
         data = csv_stream.read()
         assert isinstance(data, pd.DataFrame)
         # With strict_header=False, the first row becomes data, not headers
         assert data.iloc[0, 0] == "a"
         assert data.iloc[0, 1] == "b"
+
+
+def test_settings_are_public_attributes():
+    c = Csv("x.csv", delimiter=";", strict_header=False, index="t")
+    assert (c.delimiter, c.strict_header, c.index) == (";", False, "t")
+    assert c._settings() == {"delimiter": ";", "strict_header": False, "index": "t"}
+
+
+def test_csv_details_only_when_loaded(tmp_path):
+    (tmp_path / "a.csv").write_text("x,y\n1,2\n")
+    c = Csv(tmp_path / "a.csv")
+    assert c._describe_details() == {}
+    c.load()
+    assert c._describe_details() == {"columns": ["x", "y"], "n_rows": 1}
+
+
+def test_delimiter(tmp_path):
+    (tmp_path / "a.csv").write_text("x;y\n1;2\n")
+    assert list(Csv(tmp_path / "a.csv", delimiter=";").read().columns) == ["x", "y"]
+
+
+def test_reads_utf8_regardless_of_platform_encoding(tmp_path):
+    (tmp_path / "u.csv").write_bytes("\u0394t,x\n\u00b5m,1\n".encode("utf-8"))
+    df = Csv(tmp_path / "u.csv").read()
+    assert list(df.columns) == ["\u0394t", "x"]
+    assert df["\u0394t"][0] == "\u00b5m"

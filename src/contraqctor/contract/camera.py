@@ -1,29 +1,26 @@
-import os
+"""Camera stream: frame metadata plus a reference to the video file."""
+
 import typing as t
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
 
 import pandas as pd
 from cv2 import CAP_PROP_FRAME_COUNT, CAP_PROP_FRAME_HEIGHT, CAP_PROP_FRAME_WIDTH, VideoCapture
 
-from .base import DataStream, FilePathBaseParam
+from .base import Reader, StreamPath, local_file
 
 
 @dataclass(frozen=True)
 class CameraData:
     """Container for camera data including metadata and video file reference.
 
-    A frozen dataclass that holds both metadata about video recordings and
-    a reference to the corresponding video file path.
-
     Attributes:
         metadata: DataFrame containing camera frame metadata such as timestamps and frame indices.
-        video_path: Path to the video file associated with the metadata.
+        video_path: Path object of the video file associated with the metadata.
     """
 
     metadata: pd.DataFrame
-    video_path: os.PathLike
+    video_path: StreamPath
 
     @property
     def has_video(self) -> bool:
@@ -32,9 +29,8 @@ class CameraData:
         Returns:
             bool: True if the video file exists and can be opened, False otherwise.
         """
-        if not (self.video_path is not None and os.path.exists(self.video_path)):
+        if self.video_path is None or not self.video_path.exists():
             return False
-        # Not sure why this would fail, but I since its a check, lets make sure we catch it
         try:
             with self.as_video_capture() as video:
                 return video.isOpened()
@@ -42,32 +38,27 @@ class CameraData:
             return False
 
     @contextmanager
-    def as_video_capture(self):
+    def as_video_capture(self) -> t.Iterator[VideoCapture]:
         """Context manager for handling video capture resources.
 
-        Opens the video file as a cv2.VideoCapture and ensures it's properly released
-        after use, even if an exception occurs.
+        The video is obtained as a local file through `local_file` and the capture is
+        released after use, even if an exception occurs.
 
         Yields:
             VideoCapture: OpenCV VideoCapture object for the video file.
 
         Examples:
             ```python
-            import cv2
-
-            # Process video frames
             with camera_data.as_video_capture() as cap:
                 ret, frame = cap.read()
-                if ret:
-                    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                    cv2.imwrite("first_frame.jpg", gray)
             ```
         """
-        cap = VideoCapture(str(self.video_path))
-        try:
-            yield cap
-        finally:
-            cap.release()
+        with local_file(self.video_path) as local:
+            cap = VideoCapture(str(local))
+            try:
+                yield cap
+            finally:
+                cap.release()
 
     @property
     def video_frame_count(self) -> int:
@@ -84,83 +75,62 @@ class CameraData:
         """Get the dimensions of the video frames.
 
         Returns:
-            tuple: A tuple containing the width and height of video frames in pixels.
+            tuple: The width and height of video frames in pixels.
         """
         with self.as_video_capture() as video:
             return int(video.get(CAP_PROP_FRAME_WIDTH)), int(video.get(CAP_PROP_FRAME_HEIGHT))
 
 
-@dataclass
-class CameraParams(FilePathBaseParam):
-    """Parameters for camera data processing.
-
-    Extends the base file path parameters with camera-specific options.
+class Camera(Reader[CameraData]):
+    """Camera data stream: reads frame metadata CSV and locates the video file.
 
     Attributes:
         metadata_name: Base filename of the CSV file containing frame metadata.
         video_name: Base filename of the video file (without extension).
+
+    Examples:
+        ```python
+        cam = Camera("recordings/camera1", metadata_name="metadata", video_name="video")
+        print(cam.data.metadata)
+        ```
     """
 
     metadata_name: str = "metadata"
     video_name: str = "video"
 
-
-class Camera(DataStream[CameraData, CameraParams]):
-    """Camera data stream provider.
-
-    A data stream implementation for reading camera metadata and video files,
-    combining them into a single CameraData object.
-
-    Args:
-        DataStream: Base class for data stream providers.
-
-    Examples:
-        ```python
-        from contraqctor.contract.camera import Camera, CameraParams
-
-        # Create and load a camera stream
-        params = CameraParams(path="recordings/experiment_1/camera1/")
-        cam_stream = Camera("front_view", reader_params=params).load()
-
-        # Access the data
-        camera_data = cam_stream.data
-        metadata_df = camera_data.metadata
-
-        # Check video properties
-        if camera_data.has_video:
-            print(f"Dimensions: {camera_data.video_frame_size}")
-        ```
-    """
-
-    @staticmethod
-    def _reader(params: CameraParams) -> CameraData:
-        """Read camera metadata CSV and locate associated video file.
-
-        Args:
-            params: Parameters for camera data reading configuration.
+    def _read(self) -> CameraData:
+        """Read the metadata CSV and locate the video file, without opening the video.
 
         Returns:
-            CameraData: Object containing metadata DataFrame and path to video file.
+            CameraData: Metadata DataFrame indexed by ReferenceTime and the video path object.
 
         Raises:
             ValueError: If metadata is missing required columns.
             FileNotFoundError: If no video file matching the specified name is found.
         """
-        # Read the metadata and validate the required columns
-        metadata = pd.read_csv(Path(params.path) / (params.metadata_name + ".csv"), header=0)
+        root = self.resolved_path
+        with (root / (self.metadata_name + ".csv")).open("r", encoding="utf-8", newline="") as f:
+            metadata = pd.read_csv(f, header=0)
         required_columns = {"ReferenceTime", "CameraFrameNumber", "CameraFrameTime"}
         if not required_columns.issubset(metadata.columns):
             raise ValueError(f"Metadata is missing required columns: {required_columns - set(metadata.columns)}")
         metadata.set_index("ReferenceTime", inplace=True)
 
-        candidates_path = list(Path(params.path).glob(f"{params.video_name}.*"))
-        if len(candidates_path) == 0:
-            raise FileNotFoundError(
-                f"No video file found with name '{params.video_name}' and any extension in {params.path}"
-            )
-        else:
-            video_path = candidates_path[0]
+        candidates = list(root.glob(f"{self.video_name}.*"))
+        if len(candidates) == 0:
+            raise FileNotFoundError(f"No video file found with name '{self.video_name}' and any extension in {root}")
+        return CameraData(metadata=metadata, video_path=candidates[0])
 
-        return CameraData(metadata=metadata, video_path=video_path)
+    def _describe_details(self) -> dict[str, t.Any]:
+        """Frame count and frame rate from the metadata; never opens the video.
 
-    make_params = CameraParams
+        Returns:
+            dict: ``n_frames`` and ``fps`` when data is loaded, otherwise empty.
+        """
+        if not self.has_data:
+            return {}
+        index = self.data.metadata.index
+        n = len(index)
+        span = float(index[-1] - index[0]) if n >= 2 else 0.0
+        fps = (n - 1) / span if n >= 2 and span != 0 else None
+        return {"n_frames": n, "fps": fps}

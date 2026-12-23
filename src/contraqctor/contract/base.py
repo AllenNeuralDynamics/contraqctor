@@ -1,64 +1,50 @@
+"""Core of class-declared contracts: ``DataStream``, ``Reader``, ``Paths`` and ``optional``.
+
+A ``DataStream`` knows where it lives (``path``, relative to its parent), how to read itself
+(``_read``) and caches what it read. ``Reader`` is the base of every stream that reads: the
+annotated class attributes of a ``Reader`` subclass are its settings, and the class is turned
+into a dataclass automatically, so a stream needs neither an ``__init__`` nor a decorator.
+"""
+
 import abc
 import contextvars
 import dataclasses
+import logging
 import os
+import pathlib
+import typing
 from contextlib import contextmanager
-from typing import (
-    Any,
-    ClassVar,
-    Dict,
-    Generator,
-    Generic,
-    List,
-    Optional,
-    Protocol,
-    Self,
-    TypeVar,
-    cast,
-    runtime_checkable,
-)
+from typing import IO, Any, ClassVar, Generic, Iterator, Protocol, TypeAlias, cast, runtime_checkable
 
-from semver import Version
-from typing_extensions import override
+from typing_extensions import Self, TypeVar, dataclass_transform
 
-from contraqctor import _typing
+from contraqctor._typing import ErrorOnLoad, TData, UnsetData, is_unset
+
+if typing.TYPE_CHECKING:
+    import rich.tree
+
+logger = logging.getLogger("contraqctor.contract")
+
+_SEPARATOR = "::"
+_PATH_API = ("__truediv__", "exists", "open")
 
 _implicit_loading = contextvars.ContextVar("implicit_loading", default=True)
 
 
 @contextmanager
-def implicit_loading(value: bool = True):
-    """Context manager to control whether streams automatically load data on access.
-
-    When enabled, data streams will automatically load their data when accessed. When disabled,
-    accessing a data stream without prior loading will raise an error. Call `load()` explicitly
-    instead.
+def implicit_loading(value: bool = True) -> Iterator[None]:
+    """Control whether accessing ``.data`` loads a stream that has not been loaded yet.
 
     Args:
-        value: True to enable auto-loading, False to disable. Default is True.
+        value: True to load on access (the default behaviour), False to require an explicit ``load()``.
+
+    Yields:
+        None. The setting applies inside the ``with`` block.
 
     Examples:
         ```python
-        # Assume you have nested collections already created
-        # collection.at("sensors").at("temperature") -> temperature sensor data
-        # collection.at("sensors").at("humidity") -> humidity sensor data
-        # collection.at("logs").at("error_log") -> error log file
-
-        # With implicit loading enabled (default behavior)
-        with implicit_loading(True):
-            # Data loads automatically on access
-            temp_data = collection.at("sensors").at("temperature").data
-            humidity_data = collection.at("sensors").at("humidity").data
-
-        # With implicit loading disabled - requires explicit loading
         with implicit_loading(False):
-            # This would raise ValueError: "Data has not been loaded yet"
-            try:
-                temp_data = collection.at("sensors").at("temperature").data
-            except ValueError:
-                # Must load explicitly first
-                collection.load_all()
-                temp_data = collection.at("sensors").at("temperature").data
+            stream.data  # raises ValueError unless stream.load() was called
         ```
     """
     token = _implicit_loading.set(value)
@@ -68,849 +54,882 @@ def implicit_loading(value: bool = True):
         _implicit_loading.reset(token)
 
 
-@runtime_checkable
-class _AtProtocol(Protocol):
-    """Protocol for the "at" property"""
+@contextmanager
+def local_file(path: os.PathLike[str]) -> Iterator[pathlib.Path]:
+    """Provide a real local file for a library that cannot read from a path object.
 
-    _data_stream: "DataStreamCollectionBase[Any, Any]"
-
-    def __call__(self, name: str) -> "DataStream": ...
-    def __dir__(self) -> list[str]: ...
-    def __getattribute__(self, name: str) -> Any: ...
-
-
-class DataStream(abc.ABC, Generic[_typing.TData, _typing.TReaderParams]):
-    """Abstract base class for all data streams.
-
-    Provides a generic interface for data reading operations with configurable parameters
-    and hierarchical organization.
+    This is the single place where a stream's path object is turned into a local file. Today
+    every path is local, so the path is yielded as a ``pathlib.Path``.
 
     Args:
-        name: Name identifier for the data stream.
-        description: Optional description of the data stream.
-        reader_params: Optional parameters for the data reader.
-        **kwargs: Additional keyword arguments.
+        path: The path object of the file, usually a stream's ``resolved_path``.
 
-    Attributes:
-        _is_collection: Class variable indicating if this is a collection of data streams.
+    Yields:
+        A local ``pathlib.Path`` for the file.
+    """
+    yield pathlib.Path(os.fspath(path))
 
-    Raises:
-        ValueError: If name contains '::' characters which are reserved for path resolution.
+
+class Paths:
+    """Candidate locations for one stream, tried in order.
+
+    The first candidate is the primary path; the others are fallbacks, used when the primary
+    does not exist (for example, a file that was renamed between acquisitions).
+
+    Args:
+        primary: The preferred location.
+        *fallbacks: Locations tried, in order, when the primary does not exist.
+
+    Examples:
+        ```python
+        manipulator = HarpDevice(Paths("HarpManipulator.harp", "StepperDriver.harp"))
+        ```
     """
 
-    _is_collection: ClassVar[bool] = False
+    def __init__(self, primary: str | os.PathLike[str], /, *fallbacks: str | os.PathLike[str]) -> None:
+        candidates = (primary, *fallbacks)
+        for candidate in candidates:
+            if isinstance(candidate, (Paths, tuple, list)):
+                raise TypeError("Paths(...) candidates must be single paths, not Paths, tuples or lists.")
+        self._candidates: tuple[str | os.PathLike[str], ...] = candidates
 
-    def __init__(
-        self: Self,
-        name: str,
-        *,
-        description: Optional[str] = None,
-        reader_params: _typing.TReaderParams = _typing.UnsetParams,
-        **kwargs,
-    ) -> None:
-        if "::" in name:
-            raise ValueError("Name cannot contain '::' character.")
-        self._name = name
+    @property
+    def candidates(self) -> tuple[str | os.PathLike[str], ...]:
+        """All candidates, primary first."""
+        return self._candidates
 
-        self._description = description
-        self._reader_params = reader_params
-        self._data = _typing.UnsetData
-        self._parent: Optional["DataStream"] = None
+    def __iter__(self) -> Iterator[str | os.PathLike[str]]:
+        return iter(self._candidates)
+
+    def __len__(self) -> int:
+        return len(self._candidates)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Paths) and self._candidates == other._candidates
+
+    def __hash__(self) -> int:
+        return hash(self._candidates)
+
+    def __repr__(self) -> str:
+        return f"Paths({', '.join(repr(c) for c in self._candidates)})"
+
+
+PathInput: TypeAlias = str | os.PathLike[str] | Paths
+"""What a stream accepts as ``path``: one path, or several candidates wrapped in ``Paths``."""
+
+
+@runtime_checkable
+class StreamPath(Protocol):
+    """The path API a stream's ``resolved_path`` provides and readers may use.
+
+    ``pathlib.Path`` satisfies it structurally; so can a remote path object (for example an
+    fsspec-backed ``UPath``). Readers use these methods instead of ``str(...)``, ``Path(...)``
+    or the builtin ``open(...)``.
+    """
+
+    def __fspath__(self) -> str:
+        """Return the file system representation of the path."""
+        ...
+
+    def __truediv__(self, key: str | os.PathLike[str], /) -> "StreamPath":
+        """Join the path with ``key``."""
+        ...
+
+    def exists(self) -> bool:
+        """Whether the path exists."""
+        ...
+
+    def is_file(self) -> bool:
+        """Whether the path is a file."""
+        ...
+
+    def is_dir(self) -> bool:
+        """Whether the path is a directory."""
+        ...
+
+    def open(
+        self,
+        mode: Any = ...,
+        buffering: int = ...,
+        encoding: str | None = ...,
+        errors: str | None = ...,
+        newline: str | None = ...,
+    ) -> IO[Any]:
+        """Open the file the path points to."""
+        ...
+
+    def read_text(self, encoding: str | None = ..., errors: str | None = ...) -> str:
+        """Read the file as text."""
+        ...
+
+    def read_bytes(self) -> bytes:
+        """Read the file as bytes."""
+        ...
+
+    def glob(self, pattern: str) -> Iterator["StreamPath"]:
+        """Iterate over the paths under this one that match ``pattern``."""
+        ...
+
+    def match(self, pattern: str, /) -> bool:
+        """Whether the path matches the glob-style ``pattern`` (from the right)."""
+        ...
+
+    def stat(self) -> os.stat_result:
+        """Return the file status."""
+        ...
+
+    def relative_to(self, other: str | os.PathLike[str], /) -> "StreamPath":
+        """Return the path relative to ``other``."""
+        ...
 
     @property
     def name(self) -> str:
-        """Get the name of the data stream.
+        """The final path component."""
+        ...
+
+    @property
+    def stem(self) -> str:
+        """The final path component without its suffix."""
+        ...
+
+    @property
+    def suffix(self) -> str:
+        """The file extension of the final component."""
+        ...
+
+    @property
+    def parent(self) -> "StreamPath":
+        """The logical parent of the path."""
+        ...
+
+
+class AbsentStreamError(FileNotFoundError):
+    """Raised by ``.data`` on an optional stream that was loaded and found absent."""
+
+
+def _as_path(value: Any) -> StreamPath:
+    """Convert one path to a path object.
+
+    A ``str`` or a plain ``os.PathLike`` becomes a ``pathlib.Path``; an object that already has
+    the pathlib API (``/``, ``exists``, ``open``) is kept as is, so remote path objects survive.
+
+    Args:
+        value: The path to convert.
+
+    Returns:
+        A path object.
+
+    Raises:
+        TypeError: If ``value`` is not a path.
+    """
+    if isinstance(value, str):
+        return pathlib.Path(value)
+    if all(hasattr(value, attr) for attr in _PATH_API):
+        return value
+    if isinstance(value, os.PathLike):
+        return pathlib.Path(value)
+    raise TypeError(f"Expected a str, os.PathLike or Paths(...) as path, got {type(value).__name__}.")
+
+
+def _path_candidates_from(value: Any) -> tuple[StreamPath, ...]:
+    """Convert a ``path`` argument to its candidate path objects.
+
+    Args:
+        value: ``None``, a single path, or ``Paths``.
+
+    Returns:
+        The candidates, primary first; empty for ``None``.
+
+    Raises:
+        TypeError: If ``value`` is a tuple or list (use ``Paths(...)``) or not a path.
+    """
+    if value is None:
+        return ()
+    if isinstance(value, Paths):
+        return tuple(_as_path(candidate) for candidate in value.candidates)
+    if isinstance(value, (tuple, list)):
+        raise TypeError("A stream path cannot be a tuple or list; use Paths(primary, *fallbacks) for candidates.")
+    return (_as_path(value),)
+
+
+def _stem(path: os.PathLike[str]) -> str:
+    """Return the stem of a path object.
+
+    Args:
+        path: A path object.
+
+    Returns:
+        The final component of the path without its suffix.
+    """
+    stem = getattr(path, "stem", None)
+    if isinstance(stem, str):
+        return stem
+    return pathlib.PurePath(os.fspath(path)).stem
+
+
+_STATE_DEFAULTS: dict[str, Any] = {
+    "_parent": None,
+    "_default_name": None,
+    "_optional": False,
+    "_name": None,
+    "_description": None,
+    "_path_candidates": (),
+    "path": None,
+}
+"""Per-instance state other than the cache, with initial values (set in ``DataStream.__new__``)."""
+
+_CACHE_ATTRIBUTES = ("_data", "_absent", "_chosen_path")
+"""Per-instance cache attributes, reset by ``DataStream._reset_cache``."""
+
+_STATE_ATTRIBUTES = frozenset({*_STATE_DEFAULTS, *_CACHE_ATTRIBUTES})
+"""Names of every per-instance attribute ``DataStream`` creates."""
+
+
+class DataStream(abc.ABC, Generic[TData]):
+    """Abstract base of every node in a contract: a stream that has a location and data.
+
+    A stream's ``path`` is relative to its parent's ``resolved_path``; a stream with no path
+    shares its parent's location. Data is read by ``_read``, cached by ``load`` and served by
+    ``data`` (loading lazily under ``implicit_loading``).
+
+    Args:
+        path: Location of the stream relative to its parent, or ``Paths`` for candidates.
+        name: Explicit name. Defaults to the attribute name given by the owning collection,
+            else the stem of ``path``, else the class name.
+        description: Optional human-readable description.
+
+    Raises:
+        ValueError: If ``name`` contains ``::``.
+        TypeError: If ``path`` is a tuple or list.
+    """
+
+    _is_collection: ClassVar[bool] = False
+    _name_from_path: ClassVar[bool] = True
+    _TRANSIENT: ClassVar[tuple[str, ...]] = (*_CACHE_ATTRIBUTES, "_parent")
+
+    path: os.PathLike[str] | None
+
+    # Per-instance state, created in ``__new__`` (declarations only; DataStream is not a dataclass).
+    _data: Any
+    _absent: bool
+    _chosen_path: StreamPath | None
+    _parent: "DataStream[Any] | None"
+    _default_name: str | None
+    _optional: bool
+    _name: str | None
+    _description: str | None
+    _path_candidates: tuple[StreamPath, ...]
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> Self:
+        """Create the instance and its per-instance state.
+
+        State lives here rather than in ``__init__`` so that it exists before a generated
+        ``__init__`` assigns fields, survives subclasses that override ``__post_init__`` and is
+        fresh after ``copy`` or ``pickle``.
+
+        Args:
+            *args: Ignored; consumed by ``__init__``.
+            **kwargs: Ignored; consumed by ``__init__``.
 
         Returns:
-            str: Name identifier of the data stream.
+            The new instance.
         """
-        return self._name
+        self = super().__new__(cls)
+        self._init_state()
+        return self
+
+    def _init_state(self) -> None:
+        """Create every per-instance attribute with its initial value."""
+        for attr, value in _STATE_DEFAULTS.items():
+            object.__setattr__(self, attr, value)
+        self._reset_cache()
+
+    def _reset_cache(self) -> None:
+        """Forget cached data, error, absence and the chosen ``Paths`` candidate."""
+        set_ = object.__setattr__
+        set_(self, "_data", UnsetData)
+        set_(self, "_absent", False)
+        set_(self, "_chosen_path", None)
+
+    def _has_cache(self) -> bool:
+        """Whether the stream holds data, an error, absence or a chosen candidate.
+
+        Returns:
+            True if ``_reset_cache`` would change anything.
+        """
+        return (not is_unset(self._data)) or self._absent or self._chosen_path is not None
+
+    def __init__(
+        self, path: PathInput | None = None, *, name: str | None = None, description: str | None = None
+    ) -> None:
+        self.path = cast(Any, path)
+        self.name = name
+        self.description = description
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """Set an attribute, converting ``path`` to path objects on every assignment.
+
+        Args:
+            name: Attribute name.
+            value: Attribute value.
+        """
+        if name == "path":
+            candidates = _path_candidates_from(value)
+            object.__setattr__(self, "_path_candidates", candidates)
+            object.__setattr__(self, "_chosen_path", None)
+            value = candidates[0] if candidates else None
+        super().__setattr__(name, value)
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Return the state copied by ``copy`` and ``pickle``: everything but cache and parent.
+
+        Returns:
+            The instance dictionary without transient state.
+        """
+        state = dict(self.__dict__)
+        for key in self._TRANSIENT:
+            state.pop(key, None)
+        return state
+
+    # identity
+
+    @property
+    def name(self) -> str:
+        """Name of the stream.
+
+        The explicit ``name``; else the name given by the owning collection; else the stem of
+        ``path`` (not for collections); else the class name.
+        """
+        if self._name is not None:
+            return self._name
+        if self._default_name is not None:
+            return self._default_name
+        if self._name_from_path and self.path is not None:
+            return _stem(self.path)
+        return type(self).__name__
+
+    @name.setter
+    def name(self, value: str | None) -> None:
+        """Set the explicit name; None falls back to the default name.
+
+        Args:
+            value: The new name, or None.
+
+        Raises:
+            ValueError: If ``value`` contains ``::``.
+        """
+        if value is not None and _SEPARATOR in value:
+            raise ValueError(f"Stream name {value!r} cannot contain {_SEPARATOR!r}.")
+        object.__setattr__(self, "_name", value)
+
+    @property
+    def description(self) -> str | None:
+        """Description of the stream, or None."""
+        if self._description is not None:
+            return self._description
+        return self._default_description()
+
+    @description.setter
+    def description(self, value: str | None) -> None:
+        """Set the explicit description; None falls back to the default description.
+
+        Args:
+            value: The new description, or None.
+        """
+        object.__setattr__(self, "_description", value)
+
+    def _default_description(self) -> str | None:
+        """Description used when none was given.
+
+        Returns:
+            None for plain streams.
+        """
+        return None
+
+    @property
+    def parent(self) -> "DataStream[Any] | None":
+        """The collection this stream belongs to, or None for a root."""
+        return self._parent
 
     @property
     def resolved_name(self) -> str:
-        """Get the full hierarchical name of the data stream.
-
-        Generates a path-like name showing the stream's position in the hierarchy,
-        using '::' as a separator between parent and child names.
-
-        Returns:
-            str: The fully resolved name including all parent names.
-        """
-        builder = self.name
-        d = self
-        while d.parent is not None:
-            builder = f"{d.parent.name}::{builder}"
-            d = d.parent
-        return builder
-
-    @property
-    def description(self) -> Optional[str]:
-        """Get the description of the data stream.
-
-        Returns:
-            Optional[str]: Description of the data stream, or None if not provided.
-        """
-        return self._description
-
-    @property
-    def parent(self) -> Optional["DataStream"]:
-        """Get the parent data stream.
-
-        Returns:
-            Optional[DataStream]: Parent data stream, or None if this is a root stream.
-        """
-        return self._parent
-
-    def set_parent(self, parent: "DataStream") -> None:
-        """Set the parent data stream.
-
-        Args:
-            parent: The parent data stream to set.
-        """
-        self._parent = parent
+        """Names of all ancestors and this stream, joined with ``::``."""
+        names = [self.name]
+        node = self._parent
+        while node is not None:
+            names.append(node.name)
+            node = node._parent
+        return _SEPARATOR.join(reversed(names))
 
     @property
     def is_collection(self) -> bool:
-        """Check if this data stream is a collection of other streams.
-
-        Returns:
-            bool: True if this is a collection stream, False otherwise.
-        """
+        """Whether this stream holds other streams."""
         return self._is_collection
 
-    _reader: _typing.IReader[_typing.TData, _typing.TReaderParams] = _typing.UnsetReader
+    @property
+    def optional(self) -> bool:
+        """Whether the stream was tagged with ``optional(...)``."""
+        return self._optional
 
-    make_params = NotImplementedError("make_params is not implemented for DataStream.")
+    # location
 
     @property
-    def reader_params(self) -> _typing.TReaderParams:
-        """Get the parameters for the data reader.
+    def path_candidates(self) -> tuple[os.PathLike[str], ...]:
+        """All declared candidate paths, primary first; empty when the stream has no path."""
+        return self._path_candidates
 
-        Returns:
-            TReaderParams: Parameters for the data reader.
-        """
-        return self._reader_params
-
-    def read(self, reader_params: Optional[_typing.TReaderParams] = None) -> _typing.TData:
-        """Read data using the configured reader.
+    def _join(self, candidate: StreamPath) -> StreamPath:
+        """Join a candidate with the parent's resolved path.
 
         Args:
-            reader_params: Optional parameters to override the default reader parameters.
+            candidate: One of the stream's own candidates.
 
         Returns:
-            TData: Data read from the source.
+            The candidate under the parent's ``resolved_path``, or the candidate itself without parent.
+        """
+        if self._parent is None:
+            return candidate
+        return self._parent.resolved_path / candidate
+
+    @property
+    def resolved_path(self) -> StreamPath:
+        """Location of the stream: the parent's ``resolved_path`` joined with this stream's path.
+
+        With ``Paths``, the first candidate that exists, decided on first access and cached until
+        ``clear()`` or ``load()``; the primary when none exists.
 
         Raises:
-            ValueError: If reader parameters are not set.
+            ValueError: If neither the stream nor any ancestor has a path.
         """
-        reader_params = reader_params if reader_params is not None else self._reader_params
-        if _typing.is_unset(reader_params):
-            raise ValueError("Reader parameters are not set. Cannot read data.")
-        return self._reader(reader_params)
+        candidates = self._path_candidates
+        if not candidates:
+            if self._parent is None:
+                raise ValueError(f"Stream '{self.resolved_name}' has no path and no parent to take one from.")
+            return self._parent.resolved_path
+        if len(candidates) == 1:
+            return self._join(candidates[0])
+        chosen = self._chosen_path
+        if chosen is None:
+            chosen = self._choose_candidate()
+            object.__setattr__(self, "_chosen_path", chosen)
+        return chosen
 
-    def bind_reader_params(self, params: _typing.TReaderParams) -> Self:
-        """Bind reader parameters to the data stream.
-
-        Args:
-            params: Parameters to bind to the data stream's reader.
+    def _choose_candidate(self) -> StreamPath:
+        """Pick the first existing candidate, warning when a fallback is used.
 
         Returns:
-            Self: The data stream instance for method chaining.
+            The first candidate that exists, or the primary when none does.
+        """
+        full = [self._join(candidate) for candidate in self._path_candidates]
+        for index, path in enumerate(full):
+            if path.exists():
+                if index > 0:
+                    logger.warning(
+                        "Stream '%s': primary path '%s' does not exist; using fallback '%s'.",
+                        self.resolved_name,
+                        full[0],
+                        path,
+                    )
+                return path
+        return full[0]
+
+    def exists(self) -> bool:
+        """Whether any candidate path exists.
+
+        Returns:
+            True if any candidate exists, or if the stream has no path of its own.
+        """
+        if not self._path_candidates:
+            return True
+        return any(self._join(candidate).exists() for candidate in self._path_candidates)
+
+    # loading
+
+    @abc.abstractmethod
+    def _read(self) -> TData:
+        """Read the stream's data from ``self.resolved_path``.
+
+        Returns:
+            The data.
+        """
+
+    def read(self) -> TData:
+        """Read the data without caching it.
+
+        Returns:
+            The data.
 
         Raises:
-            ValueError: If reader parameters have already been set.
+            Exception: Whatever ``_read`` raises.
         """
-        if not _typing.is_unset(self._reader_params):
-            raise ValueError("Reader parameters are already set. Cannot bind again.")
-        self._reader_params = params
+        return self._read()
+
+    def load(self) -> Self:
+        """Read the data and cache it, or cache the error or the absence.
+
+        An optional stream that does not exist is recorded as absent without reading.
+        A ``Paths`` choice is re-decided before reading.
+
+        Returns:
+            The stream, for chaining.
+        """
+        self._reset_cache()
+        if self._optional and not self.exists():
+            object.__setattr__(self, "_absent", True)
+            return self
+        try:
+            data: Any = self.read()
+        except Exception as exc:  # pylint: disable=broad-except
+            data = ErrorOnLoad(cast(Any, self), exception=self._explain_error(exc))
+        object.__setattr__(self, "_data", data)
         return self
 
-    @property
-    def at(self) -> _AtProtocol:
-        """Get a child data stream by name.
+    def _explain_error(self, exc: Exception) -> Exception:
+        """Replace a missing-file error of a multi-candidate stream with one listing every candidate.
 
         Args:
-            name: Name of the child data stream to retrieve.
+            exc: The exception raised by ``_read``.
 
         Returns:
-            DataStream: The child data stream with the given name.
-
-        Raises:
-            NotImplementedError: If the data stream does not support child access.
-
-        Examples:
-            ```python
-            # Access stream in a collection
-            collection = data_collection.load()
-            temp_stream = collection.at("temperature")
-
-            # Or using dictionary-style syntax
-            humidity_stream = collection["humidity"]
-            ```
+            The exception to record.
         """
-        raise NotImplementedError("This method is not implemented for DataStream.")
+        if not isinstance(exc, FileNotFoundError) or len(self._path_candidates) < 2:
+            return exc
+        try:
+            tried = [str(self._join(candidate)) for candidate in self._path_candidates]
+        except ValueError:
+            tried = [str(candidate) for candidate in self._path_candidates]
+        error = FileNotFoundError(f"Stream '{self.resolved_name}': none of the candidate paths could be read: {tried}")
+        error.__cause__ = exc
+        return error
 
-    def __getitem__(self, name: str) -> "DataStream":
-        """Get a child data stream by name using dictionary-like syntax.
-
-        Args:
-            name: Name of the child data stream to retrieve.
+    def clear(self) -> Self:
+        """Forget cached data, error, absence and the chosen ``Paths`` candidate.
 
         Returns:
-            DataStream: The child data stream with the given name.
+            The stream, for chaining.
         """
-        return self.at(name)
+        self._reset_cache()
+        return self
 
     @property
     def has_data(self) -> bool:
-        """Check if the data stream has loaded data.
-
-        Returns:
-            bool: True if data has been loaded, False otherwise.
-        """
-        return not (_typing.is_unset(self._data) or self.has_error)
+        """Whether data was loaded successfully."""
+        return not (is_unset(self._data) or self.has_error)
 
     @property
     def has_error(self) -> bool:
-        """Check if the data stream encountered an error during loading.
-
-        Returns:
-            bool: True if an error occurred, False otherwise.
-        """
-        return isinstance(self._data, _typing.ErrorOnLoad)
+        """Whether the last load failed."""
+        return isinstance(self._data, ErrorOnLoad)
 
     @property
-    def data(self) -> _typing.TData:
-        """Get the loaded data.
+    def is_absent(self) -> bool:
+        """Whether the stream is optional, was loaded and does not exist."""
+        return self._absent
 
-        Returns:
-            TData: The loaded data.
+    @property
+    def data(self) -> TData:
+        """The loaded data, loaded on first access under ``implicit_loading``.
 
         Raises:
-            ValueError: If data has not been loaded yet.
+            AbsentStreamError: If the stream is optional and absent.
+            ValueError: If the data is not loaded and implicit loading is disabled.
+            Exception: The error recorded by the last load.
         """
         return self._solve_data_load()
 
-    def _solve_data_load(self) -> _typing.TData:
-        """Resolve data loading based on the current state and implicit loading setting."""
+    def _solve_data_load(self) -> TData:
+        """Return the cached data, loading it implicitly when allowed.
+
+        A cached error or absence is not retried here; ``load()`` retries explicitly.
+
+        Returns:
+            The data.
+        """
         if self.has_data:
-            return cast(_typing.TData, self._data)
-
-        # If there is an error we do not auto load
-        # and instead raise the existing error
-        # We use .load() to explicitly retry loading
-        if (not self.has_error) and _implicit_loading.get():
+            return cast(TData, self._data)
+        if not (self.has_error or self._absent) and _implicit_loading.get():
             self.load()
-
         if self.has_error:
-            cast(_typing.ErrorOnLoad, self._data).raise_from_error()
-
-        if not (self.has_data):
+            cast(ErrorOnLoad, self._data).raise_from_error()
+        if self._absent:
+            raise AbsentStreamError(f"Optional stream '{self.resolved_name}' is absent.")
+        if not self.has_data:
             raise ValueError("Data has not been loaded yet.")
+        return cast(TData, self._data)
 
-        return cast(_typing.TData, self._data)
+    def collect_errors(self) -> list[ErrorOnLoad]:
+        """Collect the load errors of this stream and its descendants.
 
-    def clear(self) -> Self:
-        """Clear the loaded data from the data stream.
-
-        Resets the data to an unset state, allowing for reloading.
-
-        Returns:
-            Self: The data stream instance for method chaining.
-        """
-        self._data = _typing.UnsetData
-        return self
-
-    def load(self) -> Self:
-        """Load data into the data stream.
-
-        Reads data from the source and stores it in the data stream.
+        Absent optional streams are not errors.
 
         Returns:
-            Self: The data stream instance for method chaining.
-
-        Examples:
-            ```python
-            from contraqctor.contract import csv
-
-            # Create and load a CSV stream
-            params = csv.CsvParams(path="data/measurements.csv")
-            csv_stream = csv.Csv("measurements", reader_params=params)
-            csv_stream.load()
-
-            # Access the data
-            df = csv_stream.data
-            print(f"Loaded {len(df)} rows")
-            ```
+            The errors, depth first.
         """
-        try:
-            self._data = self.read()
-        except Exception as e:  # pylint: disable=broad-except
-            self._data = _typing.ErrorOnLoad(self, exception=e)
-        return self
-
-    def __str__(self):
-        """Generate a string representation of the data stream.
-
-        Returns:
-            str: String representation showing the stream's type, name, description,
-                 reader parameters, and data type if loaded.
-        """
-        return (
-            f"DataStream("
-            f"stream_type={self.__class__.__name__}, "
-            f"name={self._name}, "
-            f"description={self._description}, "
-            f"reader_params={self._reader_params}, "
-            f"data_type={self.data.__class__.__name__ if self.has_data else 'Data not loaded'}"
-        )
-
-    def __iter__(self) -> Generator["DataStream", None, None]:
-        """Iterator interface for data streams.
-
-        For non-collection data streams, this yields nothing.
-
-        Yields:
-            DataStream: Child data streams (none for base DataStream).
-        """
-        return
-        yield  # This line is unreachable but needed for the generator type
-
-    def collect_errors(self) -> List[_typing.ErrorOnLoad]:
-        """Collect all errors from this stream and its children.
-
-        Performs a depth-first traversal to gather all ErrorOnLoad instances.
-
-        Returns:
-            List[ErrorOnLoad]: List of all errors raised on load encountered in the hierarchy.
-        """
-        errors = []
         if self.has_error:
-            # A stream that errored on load has no valid data to traverse into,
-            # so we report its own error and stop here (iterating would re-raise).
-            errors.append(cast(_typing.ErrorOnLoad, self._data))
-            return errors
+            return [cast(ErrorOnLoad, self._data)]
+        errors: list[ErrorOnLoad] = []
         for stream in self:
-            if stream is None:
-                continue
             errors.extend(stream.collect_errors())
         return errors
 
     def load_all(self, strict: bool = False) -> Self:
-        """Recursively load this data stream and all child streams.
-
-        Performs depth-first traversal to load all streams in the hierarchy.
+        """Load this stream, unless it already has data, and then all its descendants.
 
         Args:
-            strict: If True, raises exceptions immediately; otherwise collects and returns them.
+            strict: If True, raise the first load error instead of recording it.
 
         Returns:
-            list: List of tuples containing streams and exceptions that occurred during loading.
+            The stream, for chaining.
 
         Raises:
-            Exception: If strict is True and an exception occurs during loading.
-
-        Examples:
-            ```python
-            # Load all streams and handle errors
-            errors = collection.load_all(strict=False)
-
-            if errors:
-                for stream, error in errors:
-                    print(f"Error loading {stream.name}: {error}")
-            ```
+            Exception: The first load error, when ``strict`` is True.
         """
-        self.load()
+        if not self.has_data:
+            self.load()
         if self.has_error:
             if strict:
-                cast(_typing.ErrorOnLoad, self._data).raise_from_error()
-            # In non-strict mode the collection failed to load its own children,
-            # so there is nothing further to recurse into; the error is preserved
-            # and surfaced via collect_errors().
+                cast(ErrorOnLoad, self._data).raise_from_error()
             return self
         for stream in self:
-            if stream is None:
-                continue
             stream.load_all(strict=strict)
-            if stream.has_error and strict:
-                cast(_typing.ErrorOnLoad, stream.data).raise_from_error()
         return self
 
+    # traversal
 
-TDataStream = TypeVar("TDataStream", bound=DataStream[Any, Any])
-
-
-class _At(Generic[TDataStream]):
-    """A class for accessing data streams by name using dot notation."""
-
-    def __init__(self, data_stream: "DataStreamCollectionBase[TDataStream, Any]"):
-        """Initialize the At accessor."""
-        self._data_stream = data_stream
-
-    def __call__(self, name: str) -> TDataStream:
-        """Access a data stream by name."""
-
-        self._data_stream._solve_data_load()
-
-        try:
-            return self._data_stream._data_stream_mapping[name]
-        except KeyError as exc:
-            raise KeyError(f"Stream with name: '{name}' not found in data streams.") from exc
-
-    def __dir__(self):
-        """List available attributes for the At accessor. This ensures autocompletion at runtime."""
-        base = list(object.__dir__(self))
-        if hasattr(self, "_data_stream") and hasattr(self._data_stream, "_data_stream_mapping"):
-            h = list(self._data_stream._data_stream_mapping.keys())
-            return h + base
-        else:
-            return base
-
-    def __getattribute__(self, name: str) -> Any:
-        """Get an attribute by dot notation."""
-        try:
-            return object.__getattribute__(self, name)
-        except AttributeError:
-            _data_stream = object.__getattribute__(self, "_data_stream")
-            if name in _data_stream._data_stream_mapping:
-                # Redirect to __call__ to get the stream by name
-                return self.__call__(name)
-            raise
-
-
-class DataStreamCollectionBase(
-    DataStream[List[TDataStream], _typing.TReaderParams],
-    Generic[TDataStream, _typing.TReaderParams],
-):
-    """Base class for collections of data streams.
-
-    Provides functionality for managing and accessing multiple child data streams.
-
-    Args:
-        name: Name identifier for the collection.
-        description: Optional description of the collection.
-        reader_params: Optional parameters for the reader.
-        **kwargs: Additional keyword arguments.
-    """
-
-    _is_collection: ClassVar[bool] = True
-
-    def __init__(
-        self: Self,
-        name: str,
-        *,
-        description: Optional[str] = None,
-        reader_params: Optional[_typing.TReaderParams] = None,
-        **kwargs,
-    ) -> None:
-        super().__init__(name=name, description=description, reader_params=reader_params, **kwargs)
-        self._data_stream_mapping: Dict[str, TDataStream] = {}
-        self._update_data_stream_mapping()
-        self._at = _At(self)
-
-    def _update_data_stream_mapping(self) -> None:
-        """Update the internal mapping of name: child data streams.
-
-        Validates that all child streams have unique names and updates the lookup table.
-
-        Raises:
-            ValueError: If duplicate names are found among child streams.
-        """
-        if not self.has_data:
-            return
-        stream_keys = [stream.name for stream in self._data]
-        duplicates = [name for name in stream_keys if stream_keys.count(name) > 1]
-        if duplicates:
-            raise ValueError(f"Duplicate names found in the data stream collection: {set(duplicates)}")
-        self._data_stream_mapping = {stream.name: stream for stream in self._data}
-        self._update_parent_references()
-        return
-
-    def _update_parent_references(self) -> None:
-        """Update parent references for all child data streams.
-
-        Sets this collection as the parent for all child streams.
-        """
-        for stream in self._data_stream_mapping.values():
-            stream.set_parent(self)
-
-    @property
-    def at(self) -> _At[TDataStream]:
-        """Get the accessor for child data streams.
+    def __iter__(self) -> Iterator["DataStream[Any]"]:
+        """Iterate over child streams; a leaf has none.
 
         Returns:
-            _At: Accessor object for retrieving child streams by name.
+            An iterator over the children.
         """
-        return self._at
+        return iter(())
 
-    @override
-    def __getitem__(self, name: str) -> TDataStream:
-        """Get a child data stream by name using dictionary-like syntax.
+    def walk(self) -> Iterator["DataStream[Any]"]:
+        """Iterate over all descendants, depth first.
+
+        Yields:
+            Each descendant stream.
+        """
+        for child in self:
+            yield child
+            yield from child.walk()
+
+    # hooks
+
+    def _settings(self) -> dict[str, Any]:
+        """The stream's settings.
+
+        Returns:
+            An empty dict; ``Reader`` returns its fields.
+        """
+        return {}
+
+    def _describe_details(self) -> dict[str, Any]:
+        """Extra details for ``describe()``; must never trigger a load.
+
+        Returns:
+            An empty dict by default.
+        """
+        return {}
+
+    def _data_type(self) -> type | None:
+        """The type of the data, from the ``DataStream[...]`` base parameter when concrete.
+
+        Returns:
+            The data type (the origin for a parameterized generic), or None if not concrete.
+        """
+        for klass in type(self).__mro__:
+            for base in klass.__dict__.get("__orig_bases__", ()):
+                origin = typing.get_origin(base)
+                if origin not in (DataStream, Reader):
+                    continue
+                args = typing.get_args(base)
+                if not args or isinstance(args[0], typing.TypeVar):
+                    continue
+                data_type = typing.get_origin(args[0]) or args[0]
+                return data_type if isinstance(data_type, type) else None
+        return None
+
+    # description and rendering
+
+    def describe(self, *, check_presence: bool = True, sizes: bool = False) -> dict[str, Any]:
+        """Describe the stream and its descendants as a JSON-safe dictionary; never loads.
 
         Args:
-            name: Name of the child data stream to retrieve.
+            check_presence: Whether to report each stream's ``state`` (resolved path and status).
+            sizes: Whether to report the size of each stream whose resolved path is a file.
 
         Returns:
-            TDataStream: The child data stream with the given name.
+            The description, as returned by ``describe_contract``.
         """
-        return self.at(name)
+        from .utils import describe_contract
 
-    @override
-    def load(self) -> Self:
-        """Load data for this collection.
+        return describe_contract(self, check_presence=check_presence, sizes=sizes)
 
-        Overrides the base method to add validation that loaded data is a list of DataStreams.
-
-        If the underlying read raised, the error is preserved as an ``ErrorOnLoad`` (as in the
-        base implementation) rather than re-raised, so that non-strict loading can collect it.
-        A non-list result from a *successful* read is a genuine contract violation and is captured
-        as an ``ErrorOnLoad`` as well.
+    def __rich__(self) -> "rich.tree.Tree":
+        """Render the stream as a ``rich`` tree (used by ``rich.print`` and the rich console).
 
         Returns:
-            Self: The collection instance for method chaining.
+            The tree.
         """
-        super().load()
-        if self.has_error:
-            # read() raised and was captured as an ErrorOnLoad; leave it in place.
-            return self
-        if not isinstance(self._data, list):
-            self._data = _typing.ErrorOnLoad(self, exception=ValueError("Data must be a list of DataStreams."))
-            return self
-        self._update_data_stream_mapping()
-        return self
+        from .render import to_rich
 
-    def __str__(self: Self) -> str:
-        """Generate a formatted table representation of the collection.
+        return to_rich(self.describe())
+
+    def _repr_html_(self) -> str:
+        """Render the stream as an HTML tree (used by Jupyter).
 
         Returns:
-            str: Formatted table showing child streams, their types, and load status.
+            The HTML fragment.
         """
-        table = []
-        table.append(["Stream Name", "Stream Type", "Is Loaded"])
-        table.append(["-" * 20, "-" * 20, "-" * 20])
+        from .render import to_html
 
-        if not self.has_data:
-            return f"{self.__class__.__name__} has not been loaded yet."
+        return to_html(self.describe())
 
-        for key, value in self._data_stream_mapping.items():
-            table.append(
-                [
-                    key,
-                    value.data.__class__.__name__ if value.has_data else "Unknown",
-                    "Yes" if value.has_data else "No",
-                ]
-            )
+    # tree
 
-        max_lengths = [max(len(str(row[i])) for row in table) for i in range(len(table[0]))]
+    def _clone(self) -> Self:
+        """Copy the stream without data, absence, chosen candidate or parent.
 
-        formatted_table = []
-        for row in table:
-            formatted_row = [str(cell).ljust(max_lengths[i]) for i, cell in enumerate(row)]
-            formatted_table.append(formatted_row)
-
-        table_str = ""
-        for row in formatted_table:
-            table_str += " | ".join(row) + "\n"
-
-        return table_str
-
-    def __iter__(self) -> Generator[DataStream, None, None]:
-        """Iterator for child data streams.
-
-        A collection that failed to load has no valid children to traverse, so it
-        yields nothing rather than re-raising its stored ``ErrorOnLoad``. This keeps
-        traversal consistent with ``load_all(strict=False)``: a partially-loaded
-        hierarchy stays iterable, and load errors remain retrievable via
-        :meth:`collect_errors`. Accessing a stream's ``.data`` directly still raises.
-
-        Yields:
-            DataStream: Child data streams (none if this collection failed to load).
+        Returns:
+            The copy.
         """
-        if self.has_error:
-            return
-        # We intentionally yield from self.data to trigger
-        # automatic loading if needed
-        yield from self.data
+        raise NotImplementedError(f"{type(self).__name__} does not implement _clone().")
 
-    def iter_all(self) -> Generator[DataStream, None, None]:
-        """Iterator for all child data streams, including nested collections.
+    def _set_parent(self, parent: "DataStream[Any]") -> None:
+        """Attach the stream to its parent.
 
-        Implements a depth-first traversal of the stream hierarchy. An errored
-        sub-collection is yielded as a node but not descended into (see
-        :meth:`__iter__`), so traversal never aborts on a partially-loaded tree.
-
-        Yields:
-            DataStream: All recursively yielded child data streams.
+        Args:
+            parent: The owning collection.
         """
-        for value in self:
-            if isinstance(value, DataStream):
-                yield value
-            if isinstance(value, DataStreamCollectionBase):
-                yield from value.iter_all()
+        object.__setattr__(self, "_parent", parent)
+        object.__setattr__(self, "_chosen_path", None)
 
 
-class DataStreamCollection(DataStreamCollectionBase[DataStream, _typing.UnsetParamsType]):
-    """Collection of data streams with direct initialization.
+TStream = TypeVar("TStream", bound=DataStream[Any])
+"""Type variable for a stream type."""
 
-    A specialized collection where child streams are passed directly instead of being
-    created by a reader function.
+
+def optional(stream: TStream) -> TStream:
+    """Tag a stream as optional.
+
+    An optional stream that does not exist is recorded as absent when loaded, rather than as an
+    error. The stream itself is returned, so the declared type is unchanged and never ``None``.
 
     Args:
-        name: Name identifier for the collection.
-        data_streams: List of child data streams to include.
-        description: Optional description of the collection.
+        stream: The stream to tag.
+
+    Returns:
+        The same stream.
+    """
+    object.__setattr__(stream, "_optional", True)
+    return stream
+
+
+@dataclasses.dataclass(kw_only=True, eq=False, repr=False)
+class _StreamFields:
+    """The fields every ``Reader`` shares; a separate base so type checkers see ``path`` as positional."""
+
+    path: PathInput | None = dataclasses.field(default=None, kw_only=False)
+    name: str | None = None
+    description: str | None = None
+
+
+# The dataclass leaves the defaults as class attributes; drop them so that the ``name`` and
+# ``description`` properties of ``DataStream`` are found and ``path`` stays an instance attribute.
+for _field_name in ("path", "name", "description"):
+    delattr(_StreamFields, _field_name)
+del _field_name
+
+_IDENTITY_FIELDS = frozenset({"path", "name", "description"})
+_UNCACHED_FIELDS = frozenset({"name", "description"})
+
+
+@dataclass_transform(kw_only_default=True, field_specifiers=(dataclasses.field,))
+class Reader(_StreamFields, DataStream[TData]):  # pyright: ignore[reportIncompatibleVariableOverride]
+    """A stream that reads. Annotated class attributes of a subclass are its settings.
+
+    Every subclass is turned into a dataclass when it is defined: its settings are
+    keyword-only constructor arguments and public attributes. A mutable default needs
+    ``dataclasses.field(default_factory=...)``; validation goes in ``__post_init__``.
 
     Examples:
         ```python
-        from contraqctor.contract import csv, text, DataStreamCollection
+        class Upper(Reader[str]):
+            suffix: str = "!"
 
-        # Create streams
-        text_stream = text.Text("readme", reader_params=text.TextParams(path="README.md"))
-        csv_stream = csv.Csv("data", reader_params=csv.CsvParams(path="data.csv"))
+            def _read(self) -> str:
+                return self.resolved_path.read_text().upper() + self.suffix
 
-        # Create the collection
-        collection = DataStreamCollection("project_files", [text_stream, csv_stream])
-
-        # Load and use
-        collection.load_all()
-        readme_content = collection["readme"].data
+        Upper("a.txt", suffix="?").data
         ```
     """
 
-    @override
-    def __init__(
-        self,
-        name: str,
-        data_streams: List[DataStream],
-        *,
-        description: Optional[str] = None,
-    ) -> None:
-        """Initializes a special DataStreamGroup where the data streams are passed directly, without a reader."""
-        super().__init__(
-            name=name,
-            description=description,
-            reader_params=_typing.UnsetParams,
-        )
-        self.bind_data_streams(data_streams)
+    if typing.TYPE_CHECKING:
+        # For type checkers only: the constructor takes ``name`` / ``description`` from the
+        # ``_StreamFields`` dataclass fields, but on an instance they are the ``DataStream``
+        # properties (``name`` is always a ``str``). At runtime the properties are inherited.
 
-    @staticmethod
-    def parameters(*args, **kwargs) -> _typing.UnsetParamsType:
-        """Parameters function to return UnsetParams.
+        @property
+        def name(self) -> str:  # pyright: ignore[reportIncompatibleVariableOverride]
+            """Name of the stream."""
+            ...
 
-        Returns:
-            UnsetParamsType: Special unset parameters value.
-        """
-        return _typing.UnsetParams
+        @name.setter
+        def name(self, value: str | None) -> None:  # pyright: ignore[reportIncompatibleVariableOverride]
+            """Set the explicit name."""
+            ...
 
-    def _reader(self, *args, **kwargs) -> List[DataStream]:
-        """Reader function that returns the pre-set data streams.
+        @property
+        def description(self) -> str | None:  # pyright: ignore[reportIncompatibleVariableOverride]
+            """Description of the stream, or None."""
+            ...
 
-        Returns:
-            List[DataStream]: The pre-set data streams.
-        """
-        return self._data
+        @description.setter
+        def description(self, value: str | None) -> None:  # pyright: ignore[reportIncompatibleVariableOverride]
+            """Set the explicit description."""
+            ...
 
-    @override
-    def read(self, *args, **kwargs) -> List[DataStream]:
-        """Read data from the collection.
-
-        Returns:
-            List[DataStream]: The pre-set data streams.
-
-        Raises:
-            ValueError: If data streams have not been set yet.
-        """
-        if not self.has_data:
-            raise ValueError("Data streams have not been read yet.")
-        return self._data
-
-    def bind_data_streams(self, data_streams: List[DataStream]) -> Self:
-        """Bind a list of data streams to the collection.
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Turn the subclass into a dataclass.
 
         Args:
-            data_streams: List of data streams to include in the collection.
-
-        Returns:
-            Self: The collection instance for method chaining.
-
-        Raises:
-            ValueError: If data streams have already been set.
+            **kwargs: Forwarded to ``super().__init_subclass__``.
         """
-        if self.has_data:
-            raise ValueError("Data streams are already set. Cannot bind again.")
-        self._data = data_streams
-        self._update_data_stream_mapping()
-        return self
+        super().__init_subclass__(**kwargs)
+        dataclasses.dataclass(cls, kw_only=True, eq=False, repr=False)
 
-    def add_stream(self, stream: DataStream) -> Self:
-        """Add a new data stream to the collection.
+    def __setattr__(self, name: str, value: Any) -> None:
+        """Set an attribute; changing a field other than ``name`` / ``description`` clears the cache.
 
         Args:
-            stream: Data stream to add to the collection.
+            name: Attribute name.
+            value: Attribute value.
+        """
+        super().__setattr__(name, value)
+        if name in _UNCACHED_FIELDS:
+            return
+        if name in getattr(type(self), "__dataclass_fields__", ()) and self._has_cache():
+            self._reset_cache()
+
+    def _settings(self) -> dict[str, Any]:
+        """Every field except ``path``, ``name`` and ``description``.
 
         Returns:
-            Self: The collection instance for method chaining.
-
-        Raises:
-            KeyError: If a stream with the same name already exists.
-
-        Examples:
-            ```python
-            from contraqctor.contract import json, DataStreamCollection
-
-            # Create an empty collection
-            collection = DataStreamCollection("api_data", [])
-
-            # Add streams
-            collection.add_stream(
-                json.Json("config", reader_params=json.JsonParams(path="config.json"))
-            )
-
-            # Load the data
-            collection.load_all()
-            ```
+            Field names mapped to their values.
         """
-        if not self.has_data:
-            self._data = [stream]
-            self._update_data_stream_mapping()
-            return self
+        return {f.name: getattr(self, f.name) for f in dataclasses.fields(self) if f.name not in _IDENTITY_FIELDS}
 
-        if stream.name in self._data_stream_mapping:
-            raise KeyError(f"Stream with name: '{stream.name}' already exists in data streams.")
-
-        self._data.append(stream)
-        self._update_data_stream_mapping()
-        return self
-
-    def remove_stream(self, name: str) -> None:
-        """Remove a data stream from the collection.
-
-        Args:
-            name: Name of the data stream to remove.
-
-        Raises:
-            ValueError: If data streams have not been set yet.
-            KeyError: If no stream with the given name exists.
-        """
-        if not self.has_data:
-            raise ValueError("Data streams have not been read yet. Cannot access data streams.")
-
-        if name not in self._data_stream_mapping:
-            raise KeyError(f"Data stream with name '{name}' not found in data streams.")
-        self._data.remove(self._data_stream_mapping[name])
-        self._update_data_stream_mapping()
-        return
-
-    @classmethod
-    def from_data_stream(cls, data_stream: DataStream) -> Self:
-        """Create a DataStreamCollection from a DataStream object.
-
-        Factory method to convert a single data stream or collection into a DataStreamCollection.
-
-        Args:
-            data_stream: Source data stream to convert.
+    def _clone(self) -> Self:
+        """Copy the stream with its settings, candidates and optional tag, and fresh state.
 
         Returns:
-            DataStreamCollection: New collection containing the source stream's data.
-
-        Raises:
-            TypeError: If the source is not a DataStream.
-            ValueError: If the source has not been loaded yet.
+            The copy.
         """
-        if not isinstance(data_stream, DataStream):
-            raise TypeError("data_stream must be an instance of DataStream.")
-        if not data_stream.has_data:
-            raise ValueError("DataStream has not been loaded yet. Cannot create DataStreamCollection.")
-        data = data_stream._data if data_stream.is_collection else [data_stream._data]
-        return cls(name=data_stream.name, data_streams=data, description=data_stream.description)
-
-
-class Dataset(DataStreamCollection):
-    """A version-tracked collection of data streams.
-
-    Extends DataStreamCollection by adding semantic versioning support.
-
-    Args:
-        name: Name identifier for the dataset.
-        data_streams: List of data streams to include in the dataset.
-        version: Semantic version string or Version object. Defaults to "0.0.0".
-        description: Optional description of the dataset.
-
-    Examples:
-        ```python
-        from contraqctor.contract import text, csv, Dataset
-
-        # Create streams
-        text_stream = text.Text("notes", reader_params=text.TextParams(path="notes.txt"))
-        csv_stream = csv.Csv("data", reader_params=csv.CsvParams(path="data.csv"))
-
-        # Create a versioned dataset
-        dataset = Dataset(
-            "experiment_results",
-            [text_stream, csv_stream],
-            version="1.2.3"
-        )
-
-        # Load the dataset
-        dataset.load_all(strict=True)
-
-        # Access streams
-        txt = dataset["notes"].data
-        csv_data = dataset["data"].data
-
-        print(f"Dataset version: {dataset.version}")
-        ```
-    """
-
-    @override
-    def __init__(
-        self,
-        name: str,
-        data_streams: List[DataStream],
-        *,
-        version: str | Version = "0.0.0",
-        description: Optional[str] = None,
-    ) -> None:
-        """Initializes a Dataset with a version and a list of data streams."""
-        super().__init__(
-            name=name,
-            data_streams=data_streams,
-            description=description,
-        )
-        self._version = self._parse_semver(version)
-
-    @staticmethod
-    def _parse_semver(version: str | Version) -> Version:
-        """Parse a version string into a Version object.
-
-        Args:
-            version: Version string or object to parse.
-
-        Returns:
-            Version: Semantic version object.
-        """
-        if isinstance(version, str):
-            return Version.parse(version)
-        return version
-
-    @property
-    def version(self) -> Version:
-        """Get the semantic version of the dataset.
-
-        Returns:
-            Version: Semantic version object.
-        """
-        return self._version
-
-
-@dataclasses.dataclass
-class FilePathBaseParam(abc.ABC):
-    """Abstract base class for file-based reader parameters.
-
-    Base parameter class for readers that access files by path.
-
-    Attributes:
-        path: Path to the file or directory to read from.
-    """
-
-    path: os.PathLike
+        changes: dict[str, Any] = {"name": self._name, "description": self._description}
+        if len(self._path_candidates) > 1:
+            changes["path"] = Paths(*self._path_candidates)
+        clone = dataclasses.replace(self, **changes)
+        object.__setattr__(clone, "_optional", self._optional)
+        return clone

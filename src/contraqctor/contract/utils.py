@@ -1,269 +1,284 @@
-from .base import DataStream
+"""``describe_contract``: a JSON-safe description of a contract and, optionally, of its state."""
 
-_ICON_MAP = {
-    False: "📄",
-    True: "📂",
-    None: "❓",
-}
+import os
+import pathlib
+import types
+from typing import Any, cast
 
+import pydantic
 
-def _get_node_icon(node: DataStream, show_missing_indicator: bool) -> str:
-    """Determines the icon for a data stream node based on its type and data presence."""
-    node_icon = _ICON_MAP[node.is_collection]
-    if not node.has_data and show_missing_indicator:
-        node_icon += _ICON_MAP[None]
-    return node_icon
+from contraqctor._typing import ErrorOnLoad
 
+from .base import DataStream, StreamPath
+from .collection import Collection, Dataset, DynamicCollection
 
-def _build_line_prefix(parents: list[bool], is_last: bool) -> str:
-    """Builds the line prefix for a node based on its position in the tree."""
-    line_prefix = ""
-    for parent_is_last in parents[:-1]:
-        line_prefix += "    " if parent_is_last else "│   "
-    if parents:
-        branch = "└── " if is_last else "├── "
-        line_prefix += branch
-    return line_prefix
+__all__ = ["describe_contract"]
+
+SCHEMA_VERSION = 1
+"""Version of the ``describe()`` output format."""
 
 
-def _build_node_label(node: DataStream, show_type: bool, show_params: bool) -> str:
-    """Builds the label for a data stream node, optionally including type and parameters."""
-    node_label = node.name
-    if show_type:
-        node_label += f" [{node.__class__.__name__}]"
-    if show_params and hasattr(node, "reader_params") and node.reader_params:
-        node_label += f" ({node.reader_params})"
-    return node_label
+def describe_contract(
+    target: DataStream[Any] | type[Collection], *, check_presence: bool = True, sizes: bool = False
+) -> dict[str, Any]:
+    """Describe a contract as a JSON-safe dictionary.
 
-
-def print_data_stream_tree(
-    node: DataStream,
-    prefix: str = "",
-    is_last: bool = True,
-    parents: list[bool] = [],
-    show_params: bool = False,
-    show_type: bool = False,
-    show_missing_indicator: bool = True,
-) -> str:
-    """Generates a tree representation of a data stream hierarchy.
-
-    Creates a formatted string displaying the hierarchical structure of a data stream
-    and its children as a tree with branch indicators and icons.
+    Everything except ``state`` (and the ``children`` of dynamic collections) depends only on the
+    contract class. Describing never loads data.
 
     Args:
-        node: The data stream node to start printing from.
-        prefix: Prefix string to prepend to each line, used for indentation.
-        is_last: Whether this node is the last child of its parent.
-        parents: List tracking whether each ancestor was a last child, used for drawing branches.
-        show_params: Whether to render parameters of the datastream.
-        show_type: Whether to render the class name of the datastream.
-        show_missing_indicator: Whether to render the missing data indicator.
+        target: A stream (usually a dataset instance), or a ``Collection`` subclass. A class is
+            described as ``cls()`` with ``check_presence=False``.
+        check_presence: Whether to report each stream's ``state`` (resolved path and load status).
+            When False, ``resolved_path`` is never touched.
+        sizes: Whether to report ``state.size_bytes`` for streams whose resolved path is a file.
 
     Returns:
-        str: A formatted string representing the data stream tree.
+        The description; see the ``describe()`` output format.
+
+    Raises:
+        TypeError: If ``target`` is neither a stream nor a ``Collection`` subclass.
 
     Examples:
         ```python
-        from contraqctor.contract import Dataset, csv, json
-        from contraqctor.contract.utils import print_data_stream_tree
-
-        csv_stream = csv.Csv("data", reader_params=csv.CsvParams(path="data.csv"))
-        json_stream = json.Json("config", reader_params=json.JsonParams(path="config.json"))
-        dataset = Dataset("experiment", [csv_stream, json_stream], version="1.0.0")
-
-        tree = print_data_stream_tree(dataset)
-        print(tree)
+        describe_contract(VrForaging)                 # the contract alone, no disk access
+        describe_contract(VrForaging("session"))      # plus the state of every stream
         ```
     """
-    node_icon = _get_node_icon(node, show_missing_indicator)
-    line_prefix = _build_line_prefix(parents, is_last)
-    node_label = _build_node_label(node, show_type, show_params)
-
-    tree_representation = f"{line_prefix}{node_icon} {node_label}\n"
-
-    if node.is_collection and node.has_data:
-        for i, child in enumerate(node.data):
-            child_is_last = i == len(node.data) - 1
-            tree_representation += print_data_stream_tree(
-                child,
-                prefix="",
-                is_last=child_is_last,
-                parents=parents + [is_last],
-                show_params=show_params,
-                show_type=show_type,
-                show_missing_indicator=show_missing_indicator,
-            )
-
-    return tree_representation
+    if isinstance(target, type):
+        if not issubclass(target, Collection):
+            raise TypeError(f"Expected a stream or a Collection subclass, got {target!r}.")
+        target, check_presence = target(), False
+    if not isinstance(target, DataStream):
+        raise TypeError(f"Expected a stream or a Collection subclass, got {type(target).__name__}.")
+    description: dict[str, Any] = {"schema_version": SCHEMA_VERSION}
+    description.update(_describe_node(target, check_presence=check_presence, sizes=sizes))
+    return description
 
 
-def _get_html_header() -> str:
-    """Returns the HTML header with CSS styles for the tree visualization."""
-    return """<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Data Stream Tree</title>
-    <style>
-        body {
-            font-family: 'Courier New', monospace;
-            padding: 20px;
-            background-color: #f5f5f5;
-        }
-        .tree {
-            background-color: white;
-            padding: 20px;
-            border-radius: 8px;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-            white-space: pre;
-        }
-        .tree-node {
-            position: relative;
-            display: inline;
-        }
-        .tooltip {
-            position: relative;
-            cursor: help;
-        }
-        .tooltip .tooltiptext {
-            visibility: hidden;
-            background-color: #333;
-            color: #fff;
-            text-align: left;
-            border-radius: 6px;
-            padding: 8px 12px;
-            position: absolute;
-            z-index: 1;
-            bottom: 125%;
-            left: 50%;
-            transform: translateX(-50%);
-            white-space: normal;
-            width: 300px;
-            opacity: 0;
-            transition: opacity 0.3s;
-            font-family: Arial, sans-serif;
-            font-size: 14px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
-        }
-        .tooltip .tooltiptext::after {
-            content: "";
-            position: absolute;
-            top: 100%;
-            left: 50%;
-            margin-left: -5px;
-            border-width: 5px;
-            border-style: solid;
-            border-color: #333 transparent transparent transparent;
-        }
-        .tooltip:hover .tooltiptext {
-            visibility: visible;
-            opacity: 1;
-        }
-        .no-description {
-            font-style: italic;
-            color: #999;
-        }
-    </style>
-</head>
-<body>
-    <div class="tree">
-"""
-
-
-def _get_tooltip_text(node: DataStream) -> str:
-    """Generates the HTML content for a node's tooltip."""
-    import html as html_module
-
-    parts = []
-    typ = getattr(node, "__class__", None)
-    if typ:
-        parts.append(f"Type: {html_module.escape(typ.__name__)}")
-    else:
-        parts.append("Type: Unknown")
-
-    description = getattr(node, "description", None)
-    if description:
-        escaped_desc = html_module.escape(str(description))
-        parts.append(f"Description: {escaped_desc}")
-    else:
-        parts.append("Description: <em>No description available</em>")
-
-    return "<br>".join(parts)
-
-
-def print_data_stream_tree_html(
-    node: DataStream,
-    is_last: bool = True,
-    parents: list[bool] | None = None,
-    show_params: bool = False,
-    show_type: bool = False,
-    show_missing_indicator: bool = True,
-) -> str:
-    """Generates an HTML tree representation of a data stream hierarchy with tooltips.
-
-    Creates a formatted HTML string displaying the hierarchical structure of a data stream
-    and its children as a tree with branch indicators, icons, and tooltips showing descriptions.
+def _qualified_name(obj: Any) -> str:
+    """Return ``module.QualName`` of a class or callable.
 
     Args:
-        node: The data stream node to start printing from.
-        is_last: Whether this node is the last child of its parent.
-        parents: List tracking whether each ancestor was a last child, used for drawing branches.
-        show_params: Whether to render parameters of the datastream.
-        show_type: Whether to render the class name of the datastream.
-        show_missing_indicator: Whether to render the missing data indicator.
+        obj: A class or callable.
 
     Returns:
-        str: A formatted HTML string representing the data stream tree with tooltips.
-
-    Examples:
-        ```python
-        from contraqctor.contract import Dataset, csv, json
-        from contraqctor.contract.utils import print_data_stream_tree_html
-
-        csv_stream = csv.Csv("data", reader_params=csv.CsvParams(path="data.csv"))
-        json_stream = json.Json("config", reader_params=json.JsonParams(path="config.json"))
-        dataset = Dataset("experiment", [csv_stream, json_stream], version="1.0.0")
-
-        html = print_data_stream_tree_html(dataset)
-        with open("tree.html", "w") as f:
-            f.write(html)
-        ```
+        The qualified name.
     """
-    import html as html_module
+    qualname = getattr(obj, "__qualname__", None)
+    if not isinstance(qualname, str):
+        obj = type(obj)
+        qualname = obj.__qualname__
+    module = getattr(obj, "__module__", None)
+    return f"{module}.{qualname}" if module else qualname
 
-    if parents is None:
-        parents = []
 
-    html_header = _get_html_header() if not parents else ""
-    node_icon = _get_node_icon(node, show_missing_indicator)
-    line_prefix = _build_line_prefix(parents, is_last)
-    node_label = _build_node_label(node, show_type, show_params)
-    tooltip_text = _get_tooltip_text(node)
+def _to_json(value: Any) -> Any:
+    """Convert a setting value to a JSON-safe value.
 
-    node_label_escaped = html_module.escape(node_label)
-    line_prefix_escaped = html_module.escape(line_prefix)
+    A class or callable becomes ``"module.QualName"``; a module its ``__name__``; a pydantic
+    model ``{"type": "module.QualName", **model_dump(mode="json")}``; a tuple or list a list; a
+    dict a dict (keys as strings); ``None``, ``bool``, ``int``, ``float`` and ``str`` stay as
+    they are; anything else becomes its ``repr()``.
 
-    tooltip_span = f'<span class="tooltiptext">{tooltip_text}</span>'
-    node_content = f"{node_icon} {node_label_escaped}{tooltip_span}"
-    tree_representation = f'{html_header}{line_prefix_escaped}<span class="tooltip">{node_content}</span>\n'
+    Args:
+        value: The value to convert.
 
-    if node.is_collection and node.has_data:
-        for i, child in enumerate(node.data):
-            child_is_last = i == len(node.data) - 1
-            tree_representation += print_data_stream_tree_html(
-                child,
-                is_last=child_is_last,
-                parents=parents + [is_last],
-                show_params=show_params,
-                show_type=show_type,
-                show_missing_indicator=show_missing_indicator,
-            )
+    Returns:
+        The JSON-safe value.
+    """
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, types.ModuleType):
+        return value.__name__
+    if isinstance(value, pydantic.BaseModel):
+        return {"type": _qualified_name(type(value)), **value.model_dump(mode="json")}
+    if isinstance(value, (tuple, list)):
+        return [_to_json(item) for item in cast(list[Any], value)]
+    if isinstance(value, dict):
+        return {str(key): _to_json(item) for key, item in cast(dict[Any, Any], value).items()}
+    if isinstance(value, type) or callable(value):
+        return _qualified_name(value)
+    return repr(value)
 
-    if not parents:
-        tree_representation += """    </div>
-</body>
-</html>
-"""
 
-    return tree_representation
+def _path_text(path: os.PathLike[str]) -> str:
+    """Return the POSIX form of a path object.
+
+    Args:
+        path: A path object.
+
+    Returns:
+        The path with forward slashes.
+    """
+    as_posix = getattr(path, "as_posix", None)
+    if callable(as_posix):
+        return str(as_posix())
+    return pathlib.PurePath(os.fspath(path)).as_posix()
+
+
+def _kind(node: DataStream[Any]) -> str:
+    """Return the kind of a node.
+
+    Args:
+        node: The stream.
+
+    Returns:
+        ``"collection"``, ``"dynamic"`` or ``"stream"``.
+    """
+    if isinstance(node, Collection):
+        return "collection"
+    if isinstance(node, DynamicCollection):
+        return "dynamic"
+    return "stream"
+
+
+def _aliases(node: DataStream[Any]) -> list[dict[str, Any]]:
+    """Return the aliases that point to ``node`` in its parent collection.
+
+    Args:
+        node: The stream.
+
+    Returns:
+        ``{"name", "deprecated"}`` entries, in declaration order.
+    """
+    parent = node.parent
+    if not isinstance(parent, Collection):
+        return []
+    attr = next((a for a, child in parent._children.items() if child is node), None)
+    return [
+        {"name": alias_name, "deprecated": is_deprecated}
+        for alias_name, (target_attr, is_deprecated) in type(parent)._alias_targets.items()
+        if target_attr == attr
+    ]
+
+
+def _children(node: DataStream[Any]) -> list[DataStream[Any]] | None:
+    """Return the children to describe, without loading.
+
+    Args:
+        node: The stream.
+
+    Returns:
+        The children of a collection, the children of a loaded dynamic collection, else None.
+    """
+    if isinstance(node, Collection):
+        return list(node._children.values())
+    if isinstance(node, DynamicCollection):
+        return list(cast(list[DataStream[Any]], node._data)) if node.has_data else None
+    return None
+
+
+def _status(node: DataStream[Any]) -> str:
+    """Return the load status of a node, without loading.
+
+    Args:
+        node: The stream.
+
+    Returns:
+        ``"absent"``, ``"error"``, ``"loaded"`` or ``"unloaded"``.
+    """
+    if node.is_absent:
+        return "absent"
+    if node.has_error:
+        return "error"
+    if node.has_data:
+        return "loaded"
+    return "unloaded"
+
+
+def _fallback_used(node: DataStream[Any], resolved: StreamPath | None) -> bool:
+    """Whether the stream's chosen ``Paths`` candidate is a fallback rather than the primary.
+
+    Decided from the stream's own choice, not from the path text; touches no disk.
+
+    Args:
+        node: The stream.
+        resolved: Its resolved path, or None if it could not be resolved.
+
+    Returns:
+        True if a candidate other than the primary is in use.
+    """
+    candidates = node._path_candidates
+    if resolved is None or len(candidates) < 2 or node._chosen_path is None:
+        return False
+    return node._chosen_path != node._join(candidates[0])
+
+
+def _state(node: DataStream[Any], *, sizes: bool) -> dict[str, Any]:
+    """Describe the state of a node: resolved path, status, error and size.
+
+    Resolving the path may pick a ``Paths`` candidate (one ``exists()`` per candidate); nothing is read.
+
+    Args:
+        node: The stream.
+        sizes: Whether to report the size of a resolved file.
+
+    Returns:
+        The ``state`` entry.
+    """
+    resolved: StreamPath | None = None
+    path_error: OSError | None = None
+    try:
+        resolved = node.resolved_path
+    except ValueError:
+        pass
+    except OSError as exc:  # an unreachable store must not break describing or rendering
+        path_error = exc
+    status = _status(node)
+    error = None
+    if status == "error":
+        exception = cast(ErrorOnLoad, node._data).exception
+        error = {"type": type(exception).__name__, "message": str(exception)}
+    elif path_error is not None:
+        error = {"type": type(path_error).__name__, "message": str(path_error)}
+    size = None
+    if sizes and resolved is not None:
+        try:
+            if resolved.is_file():
+                size = resolved.stat().st_size
+        except OSError:
+            size = None
+    return {
+        "resolved_path": None if resolved is None else _path_text(resolved),
+        "fallback_used": _fallback_used(node, resolved),
+        "status": status,
+        "error": error,
+        "size_bytes": size,
+    }
+
+
+def _describe_node(node: DataStream[Any], *, check_presence: bool, sizes: bool) -> dict[str, Any]:
+    """Describe one node and its children.
+
+    Args:
+        node: The stream.
+        check_presence: Whether to include ``state``.
+        sizes: Whether to include file sizes in ``state``.
+
+    Returns:
+        The node's description (without ``schema_version``).
+    """
+    data_type = node._data_type()
+    has_parent = node.parent is not None
+    children = _children(node)
+    description: dict[str, Any] = {
+        "name": node.name,
+        "type": _qualified_name(type(node)),
+        "kind": _kind(node),
+        "data_type": None if data_type is None else _qualified_name(data_type),
+        "path": _path_text(node.path) if has_parent and node.path is not None else None,
+        "path_candidates": [_path_text(c) for c in node.path_candidates] if has_parent else [],
+        "aliases": _aliases(node),
+        "description": node.description,
+        "optional": node.optional,
+        "settings": _to_json(node._settings()),
+        "details": _to_json(node._describe_details()),
+        "state": _state(node, sizes=sizes) if check_presence else None,
+        "children": None
+        if children is None
+        else [_describe_node(child, check_presence=check_presence, sizes=sizes) for child in children],
+    }
+    if isinstance(node, Dataset):
+        description["version"] = node.version
+    return description

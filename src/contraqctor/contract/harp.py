@@ -1,9 +1,17 @@
-import datetime
+"""Harp devices: ``HarpDevice`` (a dynamic collection of registers) and ``HarpRegister``.
+
+A ``HarpDevice`` reads a Harp dataset folder through ``harp.data``. The registers come from a
+device module: one passed as ``module`` (for example a generated device package), or one built
+from the device's ``device.yml``, located by ``device_yml_hint``.
+"""
+
+import dataclasses
 import io
+import logging
 import os
+import pathlib
 from functools import cache
-from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Dict, List, Literal, Optional, Self, Tuple, Union
+from typing import TYPE_CHECKING, Annotated, Any, Dict, Generic, List, Literal, Optional, Protocol, Union, cast
 
 import harp.data
 import pandas as pd
@@ -13,107 +21,134 @@ from harp.data import DatasetReader, open_dataset
 from harp.device import core
 from harp.device.schema import create_device_module, parse_device_schema
 from harp.protocol import RegisterBase
-from pydantic import AnyHttpUrl, BaseModel, Field, dataclasses
-from typing_extensions import TypeAliasType
+from pydantic import AnyHttpUrl, BaseModel, Field
+from typing_extensions import TypeAliasType, TypeVar
 
-from .base import DataStream, DataStreamCollectionBase, FilePathBaseParam
+from .base import DataStream, Reader, StreamPath, local_file
+from .collection import DynamicCollection
 
 if TYPE_CHECKING:
     from harp.device.schema._model import DeviceModel
 
+__all__ = [
+    "DeviceModuleLike",
+    "DeviceYmlByFile",
+    "DeviceYmlByRegister0",
+    "DeviceYmlByUrl",
+    "DeviceYmlByWhoAmI",
+    "DeviceYmlSource",
+    "HarpDevice",
+    "HarpRegister",
+    "SchemaDeviceModule",
+    "TModule",
+    "fetch_who_am_i_list",
+    "fetch_yml_from_who_am_i",
+]
 
-@dataclasses.dataclass(frozen=True)
-class HarpRegisterParams:
-    """Parameters for decoding a Harp register into a DataFrame.
+logger = logging.getLogger("contraqctor.contract")
 
-    Attributes:
-        keep_type: Whether to include the ``message_type`` column. Defaults to True.
-        decode_enums: Whether to decode group mask values as ``pd.Categorical``. Defaults to True.
-        demux_bit_masks: Whether to expand bit mask registers into one boolean column per flag.
-            Defaults to False, which keeps a single integer ``value`` column.
+
+class DeviceModuleLike(Protocol):
+    """What ``HarpDevice`` needs from a device module.
+
+    A generated device package (a plain module) and a module built by
+    ``harp.device.schema.create_device_module`` both satisfy it.
     """
 
-    keep_type: bool = Field(default=True, description="Keep message type information")
-    decode_enums: bool = Field(default=True, description="Decode group mask values as categoricals")
-    demux_bit_masks: bool = Field(default=False, description="Expand bit masks into one column per flag")
+    DEVICE_NAME: str
+    WHO_AM_I: int
+    REGISTER_MAP: dict[int, type[RegisterBase[Any]]]
 
 
-_DEFAULT_HARP_READER_PARAMS = HarpRegisterParams()
+class SchemaDeviceModule(DeviceModuleLike, Protocol):
+    """A device module built from a ``device.yml``: its register classes exist only at runtime."""
 
-
-class HarpRegister(DataStream[pd.DataFrame, HarpRegisterParams]):
-    """Harp device register data stream provider.
-
-    A data stream implementation for reading Harp device register data
-    using the ``harp.data`` library.
-
-    Args:
-        DataStream: Base class for data stream providers.
-    """
-
-    make_params = HarpRegisterParams
-    _register_class: type[RegisterBase[Any]]
-
-    @property
-    def register_class(self) -> type[RegisterBase[Any]]:
-        """Get the ``harp.protocol`` register class, which carries e.g. its ``address`` and ``payload_type``.
-
-        Returns:
-            type[RegisterBase]: The register class from the device module.
-        """
-        return self._register_class
-
-    @classmethod
-    def from_dataset_reader(
-        cls,
-        name: str,
-        dataset_reader: DatasetReader,
-        register_class: type[RegisterBase[Any]],
-        *,
-        description: Optional[str] = None,
-        params: HarpRegisterParams = _DEFAULT_HARP_READER_PARAMS,
-    ) -> Self:
-        """Create a HarpRegister data stream backed by a ``harp.data.DatasetReader``.
+    def __getattr__(self, name: str) -> Any:
+        """Return a register or payload class of the module by name.
 
         Args:
-            name: Name for the register data stream.
-            dataset_reader: Reader over the device dataset folder.
-            register_class: The register class from the device module.
-            description: Optional description of the register.
-            params: Parameters for register decoding.
+            name: Name of the member.
 
         Returns:
-            HarpRegister: Newly created HarpRegister data stream.
+            The member.
         """
-        c = cls(name=name, description=description)
-        c.bind_reader_params(params)
-        c._register_class = register_class
+        ...
 
-        def _reader(params: HarpRegisterParams) -> pd.DataFrame:
-            """Read the register data from the dataset.
 
-            Args:
-                params: Parameters for register decoding.
+TModule = TypeVar("TModule", bound=DeviceModuleLike, default=SchemaDeviceModule)
+"""Type variable for the device module of a ``HarpDevice``."""
 
-            Returns:
-                pd.DataFrame: DataFrame containing the register data.
 
-            Raises:
-                FileNotFoundError: If the register has no data file in the dataset.
-            """
-            # harp.data returns an empty frame for a register with no file; we raise
-            # instead so that a missing register is reported as a load error.
-            if register_class.address not in dataset_reader.paths:
-                raise FileNotFoundError(f"No data file found for register {name}.")
-            return dataset_reader.read(
-                register_class,
-                keep_type=params.keep_type,
-                decode_enums=params.decode_enums,
-                demux_bit_masks=params.demux_bit_masks,
-            )
+class HarpRegister(Reader[pd.DataFrame]):
+    """One register of a ``HarpDevice``, read into a DataFrame through the device's dataset reader.
 
-        c._reader = _reader
-        return c
+    Registers are built by their ``HarpDevice`` when it loads; they have no path of their own.
+    They inherit ``keep_type``, ``decode_enums`` and ``demux_bit_masks`` from the device and may
+    change them afterwards (which clears their cached data).
+
+    Attributes:
+        register_class: The ``harp.protocol`` register class (carries ``address``, ``payload_type``).
+        keep_type: Whether to include the ``message_type`` column.
+        decode_enums: Whether to decode group mask values as ``pd.Categorical``.
+        demux_bit_masks: Whether to expand bit mask registers into one boolean column per flag.
+            False keeps a single integer ``value`` column.
+    """
+
+    register_class: type[RegisterBase[Any]]
+    keep_type: bool = True
+    decode_enums: bool = True
+    demux_bit_masks: bool = False
+
+    def _device(self) -> "HarpDevice[Any]":
+        """Return the device this register belongs to.
+
+        Returns:
+            The parent device.
+
+        Raises:
+            ValueError: If the register is not attached to a ``HarpDevice``.
+        """
+        parent = self.parent
+        if not isinstance(parent, HarpDevice):
+            raise ValueError(f"Register '{self.resolved_name}' is not attached to a HarpDevice.")
+        return parent
+
+    def exists(self) -> bool:
+        """Whether the device dataset has a data file for this register.
+
+        Returns:
+            True if the register's address has at least one file in the dataset.
+        """
+        return self.register_class.address in self._device().dataset_reader.paths
+
+    def _read(self) -> pd.DataFrame:
+        """Read the register's data from the device dataset.
+
+        Returns:
+            The register's data.
+
+        Raises:
+            FileNotFoundError: If the register has no data file in the dataset.
+        """
+        reader = self._device().dataset_reader
+        # harp.data returns an empty frame for a register with no file; a missing register is
+        # reported as a load error instead.
+        if self.register_class.address not in reader.paths:
+            raise FileNotFoundError(f"No data file found for register '{self.resolved_name}'.")
+        return reader.read(
+            self.register_class,
+            keep_type=self.keep_type,
+            decode_enums=self.decode_enums,
+            demux_bit_masks=self.demux_bit_masks,
+        )
+
+    def _describe_details(self) -> dict[str, Any]:
+        """The register's address.
+
+        Returns:
+            ``{"address": ...}``.
+        """
+        return {"address": self.register_class.address}
 
 
 class _DeviceYmlSource(BaseModel):
@@ -139,7 +174,7 @@ class DeviceYmlByWhoAmI(_DeviceYmlSource):
         who_am_i: The WhoAmI value of the device (0-9999).
     """
 
-    method: Literal["whoami"] = "whoami"
+    method: Literal["whoami"] = "whoami"  # pyright: ignore[reportIncompatibleVariableOverride]
     who_am_i: Annotated[int, Field(ge=0, le=9999, description="WhoAmI value")]
 
 
@@ -150,10 +185,10 @@ class DeviceYmlByFile(_DeviceYmlSource):
 
     Attributes:
         method: Fixed as "file".
-        path: Optional path to the device YAML file. If None, assumes "device.yml" in the data directory.
+        path: Optional path to the device YAML file. If None, ``device.yml`` in the device folder.
     """
 
-    method: Literal["file"] = "file"
+    method: Literal["file"] = "file"  # pyright: ignore[reportIncompatibleVariableOverride]
     path: Optional[os.PathLike | str] = Field(default=None, description="Path to the device yml file")
 
 
@@ -167,7 +202,7 @@ class DeviceYmlByUrl(_DeviceYmlSource):
         url: HTTP URL to download the device YAML file from.
     """
 
-    method: Literal["http"] = "http"
+    method: Literal["http"] = "http"  # pyright: ignore[reportIncompatibleVariableOverride]
     url: AnyHttpUrl = Field(description="URL to the device yml file")
 
 
@@ -182,7 +217,7 @@ class DeviceYmlByRegister0(_DeviceYmlSource):
         register0_glob_pattern: List of glob patterns to locate register 0 files.
     """
 
-    method: Literal["register0"] = "register0"
+    method: Literal["register0"] = "register0"  # pyright: ignore[reportIncompatibleVariableOverride]
     register0_glob_pattern: List[str] = Field(
         default=["*_0.bin", "*whoami*.bin"],
         min_length=1,
@@ -198,39 +233,12 @@ else:
     ]
 
 
-@dataclasses.dataclass
-class HarpDeviceParams(FilePathBaseParam):
-    """Parameters for Harp device data reading.
-
-    Defines parameters for locating and reading Harp device data.
-
-    Attributes:
-        device_yml_hint: Source for the device YAML configuration file.
-        include_common_registers: Whether to include common registers. Defaults to True.
-        keep_type: Whether to include the ``message_type`` column. Defaults to True.
-        epoch: Reference datetime for timestamp calculations. If provided, timestamps are converted to datetime.
-        decode_enums: Whether to decode group mask values as ``pd.Categorical``. Defaults to True.
-        demux_bit_masks: Whether to expand bit mask registers into one boolean column per flag. Defaults to False.
-    """
-
-    device_yml_hint: DeviceYmlSource = Field(
-        default=DeviceYmlByFile(), description="Device yml hint", validate_default=True
-    )
-    include_common_registers: bool = Field(default=True, description="Include common registers")
-    keep_type: bool = Field(default=True, description="Keep message type information")
-    epoch: Optional[datetime.datetime] = Field(
-        default=None,
-        description="Reference datetime at which time zero begins. If specified, the result data frame will have a datetime index.",
-    )
-    decode_enums: bool = Field(default=True, description="Decode group mask values as categoricals")
-    demux_bit_masks: bool = Field(default=False, description="Expand bit masks into one column per flag")
-
-
-def _resolve_device_yml(params: HarpDeviceParams) -> bytes:
-    """Internal function to obtain the device YAML content from the configured source.
+def _resolve_device_yml(hint: DeviceYmlSource, folder: StreamPath) -> bytes:
+    """Obtain the device YAML content from the configured source.
 
     Args:
-        params: Parameters for Harp device reading configuration.
+        hint: Where to find the device YAML.
+        folder: The device dataset folder.
 
     Returns:
         bytes: The device YAML content.
@@ -239,30 +247,29 @@ def _resolve_device_yml(params: HarpDeviceParams) -> bytes:
         FileNotFoundError: If required files cannot be found.
         ValueError: If there are issues with the device YAML configuration.
     """
-    match params.device_yml_hint:
+    match hint:
         case DeviceYmlByWhoAmI(who_am_i=who_am_i):
             # If WhoAmI is provided we xref it to the device list to find the correct device.yml
             return _fetch_yml_bytes_from_who_am_i(who_am_i, "main")
 
         case DeviceYmlByRegister0(register0_glob_pattern=glob_pattern):
             # If we are allowed to infer the WhoAmI, we try to find it
-            _reg_0_hint: List[Path] = []
+            _reg_0_hint: List[StreamPath] = []
             for pattern in glob_pattern:
-                _reg_0_hint.extend(Path(params.path).glob(pattern))
+                _reg_0_hint.extend(folder.glob(pattern))
             if len(_reg_0_hint) == 0:
                 raise FileNotFoundError(
                     "File corresponding to WhoAmI register not found given the provided glob patterns."
                 )
-            device_hint = int(
-                harp.data.read(_reg_0_hint[0])["value"].iloc[0]
-            )  # We read the first line of the file to get the WhoAmI value
+            # We read the first message of the file to get the WhoAmI value
+            device_hint = int(harp.data.read(_reg_0_hint[0].read_bytes())["value"].iloc[0])
             return _fetch_yml_bytes_from_who_am_i(device_hint, "main")
 
         case DeviceYmlByFile(path=path):
             # If a device.yml is provided we trivially pass it to the reader
             if path is None:
-                path = Path(params.path) / "device.yml"
-            return Path(path).read_bytes()
+                return (folder / "device.yml").read_bytes()
+            return pathlib.Path(path).read_bytes()
 
         case DeviceYmlByUrl(url=url):
             # If a device.yml URL is provided we fetch it and pass it to the reader
@@ -270,48 +277,6 @@ def _resolve_device_yml(params: HarpDeviceParams) -> bytes:
 
         case _:
             raise ValueError("Invalid device yml hint")
-
-
-def _harp_device_reader(
-    params: HarpDeviceParams,
-) -> Tuple[List[HarpRegister], DatasetReader, "DeviceModel"]:
-    """Internal function to read Harp device data.
-
-    Creates Harp register streams based on the provided parameters.
-
-    Args:
-        params: Parameters for Harp device reading configuration.
-
-    Returns:
-        tuple: The list of HarpRegister objects, the DatasetReader, and the parsed device schema.
-    """
-    yml = _resolve_device_yml(params)
-    # The module drives reading; the schema is kept for metadata the module does not carry
-    # (register descriptions, firmware version). Custom interfaceTypes decode as their native type.
-    schema = parse_device_schema(yml)
-    module = create_device_module(yml, require_converters=False)
-    path = Path(params.path)
-    reader = open_dataset(path if path.is_dir() else path.parent, module, epoch=params.epoch)
-    register_params = HarpRegisterParams(
-        keep_type=params.keep_type,
-        decode_enums=params.decode_enums,
-        demux_bit_masks=params.demux_bit_masks,
-    )
-
-    data_streams: List[HarpRegister] = []
-    for address, register_class in sorted(module.REGISTER_MAP.items()):
-        name = register_class.__name__
-        is_core = core.REGISTER_MAP.get(address) is register_class
-        # Private registers (emitted with an underscore-prefixed class name) are never exposed
-        if name.startswith("_") or (is_core and not params.include_common_registers):
-            continue
-        description = register_class.__doc__ if is_core else schema.registers[name].description
-        data_streams.append(
-            HarpRegister.from_dataset_reader(
-                name, reader, register_class, description=description, params=register_params
-            )
-        )
-    return (data_streams, reader, schema)
 
 
 def fetch_yml_from_who_am_i(who_am_i: int, release: str = "main") -> io.BytesIO:
@@ -415,76 +380,189 @@ def fetch_who_am_i_list(
     return devices
 
 
-class HarpDevice(DataStreamCollectionBase[HarpRegister, HarpDeviceParams]):
-    """Harp device data stream collection provider.
+class _HarpDeviceState:
+    """Declarations of ``HarpDevice`` per-instance load state.
 
-    A data stream collection for accessing all registers of a Harp device.
+    Kept on a plain (non-dataclass) base so they are not taken for dataclass fields.
+    """
 
-    Args:
-        DataStreamCollectionBase: Base class for data stream collection providers.
+    _device_module: Any
+    _dataset_reader: Any
+    _device_schema: Any
+
+
+_DEVICE_STATE = ("_device_module", "_dataset_reader", "_device_schema")
+
+
+class HarpDevice(DynamicCollection[HarpRegister], _HarpDeviceState, Generic[TModule]):
+    """A Harp device dataset folder: one ``HarpRegister`` child per register of its device module.
+
+    The device module is ``module`` when given; otherwise it is built from the ``device.yml``
+    located by ``device_yml_hint``. The device schema (register descriptions, firmware
+    version) comes from the module's ``DEVICE_METADATA`` when it has one, else from the
+    ``device.yml``; with an explicit ``module`` the schema may be absent.
+
+    Attributes:
+        module: The device module, or None to build one from ``device.yml``.
+        device_yml_hint: Where to find the ``device.yml``. Defaults to ``device.yml`` in the device folder.
+        include_common_registers: Whether to include the core Harp registers.
+        keep_type: Whether registers include the ``message_type`` column.
+        decode_enums: Whether registers decode group mask values as ``pd.Categorical``.
+        demux_bit_masks: Whether registers expand bit masks into one boolean column per flag.
 
     Examples:
         ```python
-        from contraqctor.contract.harp import HarpDevice, HarpDeviceParams, DeviceYmlByWhoAmI
+        class Behavior(Collection):
+            harp_behavior = HarpDevice("Behavior.harp")
+            harp_sniff_detector = optional(HarpDevice("SniffDetector.harp"))
 
-        # Create and load a device stream
-        params = HarpDeviceParams(
-            path="behavior.harp",
-            device_yml_hint=DeviceYmlByWhoAmI(who_am_i=1216)
-        )
-
-        behavior = HarpDevice("behavior", reader_params=params).load()
-
-        # Access registers
-        digital_input = behavior["DigitalInputState"].data
-        adc = behavior["AnalogData"].data
+        ds = Behavior("session/behavior")
+        ds.harp_behavior.analog_data.data      # same as ds.harp_behavior["AnalogData"].data
+        ds.harp_behavior.device_schema.whoAmI
         ```
     """
 
-    make_params = HarpDeviceParams
-    _dataset_reader: Optional[DatasetReader]
-    _device_schema: Optional["DeviceModel"]
+    module: TModule | None = None
+    device_yml_hint: DeviceYmlSource = dataclasses.field(default_factory=DeviceYmlByFile)
+    include_common_registers: bool = True
+    keep_type: bool = True
+    decode_enums: bool = True
+    demux_bit_masks: bool = False
 
-    @property
-    def dataset_reader(self) -> DatasetReader:
-        """Get the underlying ``harp.data.DatasetReader``.
+    _TRANSIENT = (*DynamicCollection._TRANSIENT, *_DEVICE_STATE)
+
+    def _reset_cache(self) -> None:
+        """Forget the device module, dataset reader and schema along with the rest of the cache."""
+        super()._reset_cache()
+        for attr in _DEVICE_STATE:
+            object.__setattr__(self, attr, None)
+
+    def _folder(self) -> StreamPath:
+        """Return the device dataset folder.
 
         Returns:
-            harp.data.DatasetReader: Reader over the device dataset folder.
+            ``resolved_path`` if it is a directory, else its parent.
+        """
+        path = self.resolved_path
+        return path if path.is_dir() else path.parent
+
+    def _schema(self, module: Any, folder: StreamPath) -> "DeviceModel | None":
+        """Find the device schema of an explicit module, or None when there is none.
+
+        Args:
+            module: The device module given as ``module``.
+            folder: The device dataset folder.
+
+        Returns:
+            The schema from ``DEVICE_METADATA``, else from the ``device.yml``, else None.
+        """
+        metadata = getattr(module, "DEVICE_METADATA", None)
+        if metadata is not None:
+            try:
+                return parse_device_schema(metadata)
+            except Exception as exc:  # pylint: disable=broad-except
+                logger.debug("Device '%s': DEVICE_METADATA is not a valid schema: %s", self.resolved_name, exc)
+        try:
+            return parse_device_schema(_resolve_device_yml(self.device_yml_hint, folder))
+        except Exception as exc:  # pylint: disable=broad-except
+            logger.debug("Device '%s': no device.yml schema available: %s", self.resolved_name, exc)
+        return None
+
+    def _read(self) -> list[HarpRegister]:
+        """Open the dataset and build one register stream per exposed register.
+
+        Returns:
+            The registers, sorted by address.
 
         Raises:
-            ValueError: If the dataset reader has not been initialized.
+            FileNotFoundError: If the ``device.yml`` is needed and cannot be found.
+            ValueError: If the ``device.yml`` is invalid.
         """
-        reader = getattr(self, "_dataset_reader", None)
-        if reader is None:
-            raise ValueError("Dataset reader is not set. Cannot read data.")
-        return reader
+        folder = self._folder()
+        module: Any = self.module
+        if module is None:
+            yml = _resolve_device_yml(self.device_yml_hint, folder)
+            module = create_device_module(yml, require_converters=False)
+            schema: DeviceModel | None = parse_device_schema(yml)
+        else:
+            schema = self._schema(module, folder)
+        with local_file(folder) as local:
+            reader = open_dataset(local, module)
+
+        registers: list[HarpRegister] = []
+        for address, register_class in sorted(module.REGISTER_MAP.items()):
+            name = register_class.__name__
+            is_core = core.REGISTER_MAP.get(address) is register_class
+            # Private registers (emitted with an underscore-prefixed class name) are never exposed
+            if name.startswith("_") or (is_core and not self.include_common_registers):
+                continue
+            entry = schema.registers.get(name) if schema is not None else None
+            description = entry.description if entry is not None and entry.description else register_class.__doc__
+            register = HarpRegister(
+                register_class=register_class,
+                keep_type=self.keep_type,
+                decode_enums=self.decode_enums,
+                demux_bit_masks=self.demux_bit_masks,
+                description=description,
+            )
+            object.__setattr__(register, "_default_name", name)
+            registers.append(register)
+
+        object.__setattr__(self, "_device_module", module)
+        object.__setattr__(self, "_dataset_reader", reader)
+        object.__setattr__(self, "_device_schema", schema)
+        return registers
+
+    @property
+    def device_module(self) -> TModule:
+        """The device module the registers come from; loads the device implicitly.
+
+        Raises:
+            Exception: The device's load error.
+        """
+        self._solve_data_load()
+        return cast(TModule, self._device_module)
+
+    @property
+    def dataset_reader(self) -> DatasetReader[TModule]:
+        """The ``harp.data.DatasetReader`` over the device folder; loads the device implicitly.
+
+        Raises:
+            Exception: The device's load error.
+        """
+        self._solve_data_load()
+        return cast(DatasetReader[TModule], self._dataset_reader)
 
     @property
     def device_schema(self) -> "DeviceModel":
-        """Get the parsed device schema (``device.yml``).
+        """The parsed device schema (``device.yml``); loads the device implicitly.
 
-        Returns:
-            DeviceModel: The device schema, exposing e.g. ``whoAmI`` and ``firmwareVersion``.
+        Exposes e.g. ``whoAmI``, ``firmwareVersion`` and register descriptions.
 
         Raises:
-            ValueError: If the device schema has not been loaded.
+            ValueError: If no schema is available (a module without ``DEVICE_METADATA`` and no ``device.yml``).
+            Exception: The device's load error.
         """
-        schema = getattr(self, "_device_schema", None)
+        self._solve_data_load()
+        schema = self._device_schema
         if schema is None:
-            raise ValueError("Device schema is not set. Cannot read data.")
+            raise ValueError(
+                f"No device schema available for '{self.resolved_name}': the module has no DEVICE_METADATA "
+                "and no device.yml could be read."
+            )
         return schema
 
-    def _reader(self, params: HarpDeviceParams) -> List[HarpRegister]:
-        """Create register data streams from Harp device data.
-
-        Args:
-            params: Parameters for Harp device reading configuration.
+    def _describe_details(self) -> dict[str, Any]:
+        """Device name, WhoAmI and register count, only when loaded.
 
         Returns:
-            List[HarpRegister]: List of data streams, one per device register.
+            ``device_name``, ``who_am_i`` and ``n_registers`` when the device has data, else ``{}``.
         """
-        regs, reader, schema = _harp_device_reader(params)
-        self._dataset_reader = reader
-        self._device_schema = schema
-        return regs
+        if not self.has_data:
+            return {}
+        module = self._device_module
+        return {
+            "device_name": module.DEVICE_NAME,
+            "who_am_i": module.WHO_AM_I,
+            "n_registers": len(cast(list[DataStream[Any]], self._data)),
+        }

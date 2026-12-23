@@ -1,4 +1,6 @@
 import os
+from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 import pandas as pd
@@ -10,148 +12,132 @@ from contraqctor.contract.camera import (
     CAP_PROP_FRAME_WIDTH,
     Camera,
     CameraData,
-    CameraParams,
 )
+
+MOD = "contraqctor.contract.camera"
 
 
 @pytest.fixture
-def mock_camera_dir(temp_dir):
-    """Fixture providing a directory with camera metadata and video files."""
-    metadata_path = temp_dir / "metadata.csv"
-    metadata = pd.DataFrame(
+def camera_dir(temp_dir):
+    pd.DataFrame(
         {
             "ReferenceTime": [0.0, 0.1, 0.2, 0.3],
             "CameraFrameNumber": [0, 1, 2, 3],
             "CameraFrameTime": [1000.0, 1033.3, 1066.7, 1100.0],
         }
-    )
-    metadata.to_csv(metadata_path, index=False)
-
-    video_path = temp_dir / "video.avi"
-    with open(video_path, "wb") as f:
-        # Write minimal valid AVI header (not a real video, just enough to be opened by VideoCapture)
+    ).to_csv(temp_dir / "metadata.csv", index=False)
+    with open(temp_dir / "video.avi", "wb") as f:
         f.write(b"RIFF\x24\x00\x00\x00AVI \x10\x00\x00\x00LIST\x14\x00\x00\x00hdrlavih\x08\x00\x00\x00\x2a\x00\x00\x00")
-
     return temp_dir
 
 
 class TestCamera:
-    """Tests for the Camera class."""
+    def test_read_camera(self, camera_dir):
+        data = Camera(camera_dir, metadata_name="metadata", video_name="video").read()
+        assert isinstance(data, CameraData)
+        assert len(data.metadata) == 4
+        assert list(data.metadata.index) == [0.0, 0.1, 0.2, 0.3]
+        assert list(data.metadata["CameraFrameNumber"]) == [0, 1, 2, 3]
+        assert os.path.samefile(data.video_path, camera_dir / "video.avi")
 
-    def test_read_camera(self, mock_camera_dir):
-        """Test reading camera data."""
-        camera_stream = Camera(name="test", reader_params=CameraParams(path=mock_camera_dir))
-
-        with patch("contraqctor.contract.camera.VideoCapture") as mock_video:
-            # Mock video properties
-            mock_instance = mock_video.return_value
-            mock_instance.get.side_effect = lambda prop: {
-                CAP_PROP_FRAME_WIDTH: 640,
-                CAP_PROP_FRAME_HEIGHT: 480,
-                CAP_PROP_FRAME_COUNT: 30,
-            }.get(prop, 0)
-
-            data = camera_stream.read()
-
-            assert isinstance(data, CameraData)
-            assert isinstance(data.metadata, pd.DataFrame)
-            assert len(data.metadata) == 4
-            assert list(data.metadata.index) == [0.0, 0.1, 0.2, 0.3]
-            assert list(data.metadata["CameraFrameNumber"]) == [0, 1, 2, 3]
-            assert os.path.samefile(data.video_path, mock_camera_dir / "video.avi")
-
-    def test_load_camera(self, mock_camera_dir):
-        """Test loading camera data."""
-        camera_stream = Camera(name="test", reader_params=CameraParams(path=mock_camera_dir))
-
-        with patch("contraqctor.contract.camera.VideoCapture"):
-            camera_stream.load()
-
-            assert camera_stream.has_data
-            assert isinstance(camera_stream.data, CameraData)
-            assert isinstance(camera_stream.data.metadata, pd.DataFrame)
-            assert len(camera_stream.data.metadata) == 4
+    def test_load_camera(self, camera_dir):
+        stream = Camera(camera_dir).load()
+        assert stream.has_data
+        assert isinstance(stream.data, CameraData)
+        assert len(stream.data.metadata) == 4
 
     def test_missing_metadata_columns(self, temp_dir):
-        """Test error when metadata is missing required columns."""
-        metadata_path = temp_dir / "metadata.csv"
-        metadata = pd.DataFrame(
-            {
-                "ReferenceTime": [0.0, 0.1],
-                # Missing CameraFrameNumber
-                "CameraFrameTime": [1000.0, 1033.3],
-            }
+        pd.DataFrame({"ReferenceTime": [0.0, 0.1], "CameraFrameTime": [1000.0, 1033.3]}).to_csv(
+            temp_dir / "metadata.csv", index=False
         )
-        metadata.to_csv(metadata_path, index=False)
-
-        # Create a dummy video file
-        video_path = temp_dir / "video.avi"
-        with open(video_path, "wb") as f:
-            f.write(b"dummy")
-
-        camera_stream = Camera(name="test", reader_params=CameraParams(path=temp_dir))
-
-        with pytest.raises(ValueError) as exc_info:
-            camera_stream.read()
-
-        assert "missing required columns" in str(exc_info.value)
+        (temp_dir / "video.avi").write_bytes(b"dummy")
+        with pytest.raises(ValueError, match="missing required columns"):
+            Camera(temp_dir).read()
 
     def test_missing_video(self, temp_dir):
-        """Test error when video file is missing."""
-        metadata_path = temp_dir / "metadata.csv"
-        metadata = pd.DataFrame(
+        pd.DataFrame(
             {"ReferenceTime": [0.0, 0.1], "CameraFrameNumber": [0, 1], "CameraFrameTime": [1000.0, 1033.3]}
+        ).to_csv(temp_dir / "metadata.csv", index=False)
+        with pytest.raises(FileNotFoundError, match="No video file found"):
+            Camera(temp_dir).read()
+
+    def test_custom_names(self, temp_dir):
+        pd.DataFrame({"ReferenceTime": [0.0], "CameraFrameNumber": [0], "CameraFrameTime": [1.0]}).to_csv(
+            temp_dir / "m.csv", index=False
         )
-        metadata.to_csv(metadata_path, index=False)
+        (temp_dir / "v.mp4").write_bytes(b"x")
+        data = Camera(temp_dir, metadata_name="m", video_name="v").data
+        assert data.video_path.name == "v.mp4"
 
-        camera_stream = Camera(name="test", reader_params=CameraParams(path=temp_dir))
+    def test_settings_and_details(self, camera_dir):
+        cam = Camera(camera_dir, video_name="video")
+        assert cam._settings() == {"metadata_name": "metadata", "video_name": "video"}
+        assert cam._describe_details() == {}
+        cam.load()
+        details = cam._describe_details()
+        assert details["n_frames"] == 4
+        assert details["fps"] == pytest.approx(3 / 0.3)
 
-        with pytest.raises(FileNotFoundError) as exc_info:
-            camera_stream.read()
+    def test_fps_none_for_single_frame_or_zero_span(self, temp_dir):
+        pd.DataFrame({"ReferenceTime": [0.0], "CameraFrameNumber": [0], "CameraFrameTime": [1.0]}).to_csv(
+            temp_dir / "metadata.csv", index=False
+        )
+        (temp_dir / "video.avi").write_bytes(b"x")
+        cam = Camera(temp_dir).load()
+        assert cam._describe_details() == {"n_frames": 1, "fps": None}
+        pd.DataFrame({"ReferenceTime": [1.0, 1.0], "CameraFrameNumber": [0, 1], "CameraFrameTime": [1.0, 2.0]}).to_csv(
+            temp_dir / "metadata.csv", index=False
+        )
+        cam = Camera(temp_dir).load()
+        assert cam._describe_details() == {"n_frames": 2, "fps": None}
 
-        assert "No video file found" in str(exc_info.value)
+    def test_metadata_read_does_not_open_video(self, camera_dir, monkeypatch):
+        monkeypatch.setattr(f"{MOD}.local_file", lambda p: (_ for _ in ()).throw(AssertionError("opened video")))
+        assert not Camera(camera_dir).load().has_error
+
+    def test_video_capture_goes_through_local_file(self, camera_dir, monkeypatch):
+        seen = []
+
+        @contextmanager
+        def spy(p):
+            seen.append(p)
+            yield Path(p)
+
+        monkeypatch.setattr(f"{MOD}.local_file", spy)
+        data = Camera(camera_dir).data
+        with data.as_video_capture():
+            pass
+        assert seen == [data.video_path]
 
 
 class TestCameraData:
-    """Tests for the CameraData class."""
+    @pytest.fixture
+    def data(self, camera_dir):
+        md = pd.DataFrame(
+            {"ReferenceTime": [0.0, 0.1], "CameraFrameNumber": [0, 1], "CameraFrameTime": [1.0, 2.0]}
+        ).set_index("ReferenceTime")
+        return CameraData(metadata=md, video_path=camera_dir / "video.avi")
 
-    def test_video_frame_count(self, mock_camera_dir):
-        """Test getting video frame count."""
-        metadata = pd.DataFrame(
-            {
-                "ReferenceTime": [0.0, 0.1, 0.2],
-                "CameraFrameNumber": [0, 1, 2],
-                "CameraFrameTime": [1000.0, 1033.3, 1066.7],
-            }
-        )
-        metadata = metadata.set_index("ReferenceTime")
-
-        data = CameraData(metadata=metadata, video_path=mock_camera_dir / "video.avi")
-
-        with patch("contraqctor.contract.camera.VideoCapture") as mock_video:
-            mock_instance = mock_video.return_value
-            mock_instance.get.side_effect = lambda prop: 30 if prop == CAP_PROP_FRAME_COUNT else 0
-
+    def test_video_frame_count(self, data):
+        with patch(f"{MOD}.VideoCapture") as mock_video:
+            mock_video.return_value.get.side_effect = lambda prop: 30 if prop == CAP_PROP_FRAME_COUNT else 0
             assert data.video_frame_count == 30
 
-    def test_video_frame_size(self, mock_camera_dir):
-        """Test getting video frame size."""
-        metadata = pd.DataFrame(
-            {
-                "ReferenceTime": [0.0, 0.1, 0.2],
-                "CameraFrameNumber": [0, 1, 2],
-                "CameraFrameTime": [1000.0, 1033.3, 1066.7],
-            }
-        )
-        metadata = metadata.set_index("ReferenceTime")
-
-        data = CameraData(metadata=metadata, video_path=mock_camera_dir / "video.avi")
-
-        with patch("contraqctor.contract.camera.VideoCapture") as mock_video:
-            mock_instance = mock_video.return_value
-            mock_instance.get.side_effect = lambda prop: {
+    def test_video_frame_size(self, data):
+        with patch(f"{MOD}.VideoCapture") as mock_video:
+            mock_video.return_value.get.side_effect = lambda prop: {
                 CAP_PROP_FRAME_WIDTH: 640,
                 CAP_PROP_FRAME_HEIGHT: 480,
             }.get(prop, 0)
-
             assert data.video_frame_size == (640, 480)
+
+    def test_has_video_false_when_missing(self, data, temp_dir):
+        missing = CameraData(metadata=data.metadata, video_path=temp_dir / "nope.avi")
+        assert not missing.has_video
+
+    def test_has_video_true_and_exception(self, data):
+        with patch(f"{MOD}.VideoCapture") as mock_video:
+            mock_video.return_value.isOpened.return_value = True
+            assert data.has_video
+            mock_video.side_effect = RuntimeError
+            assert not data.has_video

@@ -43,7 +43,7 @@ class HarpLicketySplitTestSuite(HarpDeviceTypeTestSuite):
         from contraqctor.qc.base import Runner
 
         # Create and load the lickometer device
-        device = HarpDevice("lickometer", reader_params=params).load()
+        device = HarpDevice("LicketySplit.harp").load()
 
         # Create the test suite with custom refractory period
         suite = HarpLicketySplitTestSuite(
@@ -90,7 +90,7 @@ class HarpLicketySplitTestSuite(HarpDeviceTypeTestSuite):
         data = self.harp_device["LickState"].data.copy()
         self.data = data[data["message_type"] == "Event"]
         # Stored as a plain int: IntFlag members are iterable, which pandas rejects in `series & flag`
-        self._target_channel = int(self.harp_device.dataset_reader.device_module.LickChannels.CHANNEL0)
+        self._target_channel = int(self.harp_device.device_module.LickChannels.CHANNEL0)
 
     @staticmethod
     def _get_distinct_from_channel(data: pd.DataFrame, channel: int):

@@ -1,29 +1,36 @@
 import pytest
-from conftest import SimpleDataStream, SimpleParams
+from conftest import SimpleDataStream
 
 from contraqctor._typing import ErrorOnLoad
-from contraqctor.contract.base import DataStreamCollection
+from contraqctor.contract.collection import Collection
 from contraqctor.qc.base import Status
 from contraqctor.qc.contract import ContractTestSuite
 
 
-def raise_value_error(*args, **kwargs):
-    raise ValueError("Simulated load error")
+class ValueErrorStream(SimpleDataStream):
+    """A stream whose read raises ValueError."""
+
+    def _read(self) -> str:
+        raise ValueError("Simulated load error")
 
 
-def raise_io_error(*args, **kwargs):
-    raise IOError("Simulated load error")
+class IOErrorStream(SimpleDataStream):
+    """A stream whose read raises IOError."""
+
+    def _read(self) -> str:
+        raise IOError("Simulated load error")
+
+
+class ErroringCollection(Collection):
+    """Two streams that fail to load."""
+
+    stream1 = ValueErrorStream("test.txt")
+    stream2 = IOErrorStream("test.txt")
 
 
 @pytest.fixture
 def loading_errors(text_file) -> list[ErrorOnLoad]:
-    stream1 = SimpleDataStream(name="stream1", reader_params=SimpleParams(path=text_file))
-    stream1._reader = raise_value_error
-
-    stream2 = SimpleDataStream(name="stream2", reader_params=SimpleParams(path=text_file))
-    stream2._reader = raise_io_error
-
-    collection = DataStreamCollection(name="collection", data_streams=[stream1, stream2])
+    collection = ErroringCollection(text_file.parent, name="collection")
 
     collection.load_all()
     return collection.collect_errors()

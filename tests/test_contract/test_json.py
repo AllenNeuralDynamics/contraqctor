@@ -1,16 +1,16 @@
 import json
 
 import pandas as pd
+import pydantic
 from conftest import MockModel
 
+from contraqctor.contract.collection import Collection
 from contraqctor.contract.json import (
     Json,
-    JsonParams,
     ManyPydanticModel,
-    ManyPydanticModelParams,
     MultiLineJson,
     PydanticModel,
-    PydanticModelParams,
+    SoftwareEvents,
 )
 
 
@@ -19,7 +19,7 @@ class TestJson:
 
     def test_read_json(self, json_file):
         """Test reading a JSON file."""
-        json_stream = Json(name="test", reader_params=JsonParams(path=json_file))
+        json_stream = Json(json_file, name="test")
 
         data = json_stream.read()
         assert isinstance(data, dict)
@@ -29,7 +29,7 @@ class TestJson:
 
     def test_load_json(self, json_file):
         """Test loading a JSON file."""
-        json_stream = Json(name="test", reader_params=JsonParams(path=json_file))
+        json_stream = Json(json_file, name="test")
 
         json_stream.load()
         assert json_stream.has_data
@@ -44,7 +44,7 @@ class TestMultiLineJson:
 
     def test_read_jsonl(self, jsonl_file):
         """Test reading a JSONL file."""
-        jsonl_stream = MultiLineJson(name="test", reader_params=JsonParams(path=jsonl_file))
+        jsonl_stream = MultiLineJson(jsonl_file, name="test")
 
         data = jsonl_stream.read()
         assert isinstance(data, list)
@@ -55,7 +55,7 @@ class TestMultiLineJson:
 
     def test_load_jsonl(self, jsonl_file):
         """Test loading a JSONL file."""
-        jsonl_stream = MultiLineJson(name="test", reader_params=JsonParams(path=jsonl_file))
+        jsonl_stream = MultiLineJson(jsonl_file, name="test")
 
         jsonl_stream.load()
         assert jsonl_stream.has_data
@@ -76,7 +76,7 @@ class TestPydanticModel:
         with open(file_path, "w") as f:
             json.dump(data_raw.model_dump(), f)
 
-        model_stream = PydanticModel(name="test", reader_params=PydanticModelParams(path=file_path, model=MockModel))
+        model_stream = PydanticModel(file_path, name="test", model=MockModel)
 
         data = model_stream.read()
         assert isinstance(data, MockModel)
@@ -91,7 +91,7 @@ class TestPydanticModel:
         with open(file_path, "w") as f:
             json.dump(data_raw.model_dump(), f)
 
-        model_stream = PydanticModel(name="test", reader_params=PydanticModelParams(path=file_path, model=MockModel))
+        model_stream = PydanticModel(file_path, name="test", model=MockModel)
 
         model_stream.load()
         assert model_stream.has_data
@@ -111,9 +111,7 @@ class TestManyPydanticModel:
             for item in data:
                 f.write(json.dumps(item.model_dump()) + "\n")
 
-        models_stream = ManyPydanticModel(
-            name="test", reader_params=ManyPydanticModelParams(path=file_path, model=MockModel)
-        )
+        models_stream = ManyPydanticModel(file_path, name="test", model=MockModel)
 
         df = models_stream.read()
         assert isinstance(df, pd.DataFrame)
@@ -130,10 +128,7 @@ class TestManyPydanticModel:
                 f.write(json.dumps(item.model_dump()) + "\n")
 
         models_stream = ManyPydanticModel(
-            name="test",
-            reader_params=ManyPydanticModelParams(
-                path=file_path, model=MockModel, column_names={"name": "subject_name", "value": "score"}
-            ),
+            file_path, name="test", model=MockModel, column_names={"name": "subject_name", "value": "score"}
         )
 
         df = models_stream.read()
@@ -155,10 +150,52 @@ class TestManyPydanticModel:
             for item in data:
                 f.write(json.dumps(item.model_dump()) + "\n")
 
-        models_stream = ManyPydanticModel(
-            name="test", reader_params=ManyPydanticModelParams(path=file_path, model=MockModel, index="timestamp")
-        )
+        models_stream = ManyPydanticModel(file_path, name="test", model=MockModel, index="timestamp")
 
         df = models_stream.read()
         assert df.index.name == "timestamp"
         assert df.index.tolist() == [0, 1000]
+
+
+def test_settings_are_public_attributes():
+    assert SoftwareEvents("e.json").index == "timestamp"
+    assert Json("x.json", encoding="latin-1").encoding == "latin-1"
+
+
+def test_pydantic_model_data_type_and_settings():
+    class M(pydantic.BaseModel):
+        k: int
+
+    p = PydanticModel("m.json", model=M)
+    assert p._data_type() is M and p._settings()["model"] is M
+
+
+def test_reads_relative_to_parent(tmp_path):
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "r.json").write_text('{"k": 1}')
+
+    class C(Collection):
+        r = Json("d/r.json")
+
+    assert C(tmp_path).r.data == {"k": 1}
+
+
+def test_pydantic_model_data_is_model_instance(tmp_path):
+    class M(pydantic.BaseModel):
+        k: int
+
+    (tmp_path / "m.json").write_text('{"k": 2}')
+    assert PydanticModel(tmp_path / "m.json", model=M).data == M(k=2)
+
+
+def test_software_events_defaults(tmp_path):
+    (tmp_path / "e.json").write_text(
+        '{"timestamp": 1.0, "timestamp_source": "harp", "name": "n", "data": null, "data_type": "null"}\n'
+    )
+    df = SoftwareEvents(tmp_path / "e.json").read()
+    assert df.index.name == "timestamp"
+
+
+def test_describe_details_empty(tmp_path):
+    assert Json("x.json")._describe_details() == {}
+    assert ManyPydanticModel("x.json", model=pydantic.BaseModel)._describe_details() == {}
