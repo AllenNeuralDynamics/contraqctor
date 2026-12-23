@@ -71,7 +71,7 @@ invalid_link_anchors = true
 
 [project.theme]
 language = "en"
-logo = "logo.svg"
+logo = "icon.svg"
 favicon = "icon.svg"
 features = [
   "announce.dismiss",
