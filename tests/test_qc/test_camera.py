@@ -157,6 +157,38 @@ class TestCameraTestSuite:
         assert result.status == Status.FAILED
         assert "does not have loaded data" in result.message
 
+    def test_timestamps_strictly_increasing(self, valid_metadata):
+        """Test test_timestamps_strictly_increasing method."""
+        suite = CameraTestSuite(MockCamera(data=MockCameraData(metadata=valid_metadata)))
+        result = suite.test_timestamps_strictly_increasing()
+        assert result.status == Status.PASSED
+
+        # Non-monotonic ReferenceTime (repeat at position 5, backwards jump at 10)
+        ref = valid_metadata.index.values.copy()
+        ref[5] = ref[4]
+        ref[10] = ref[8]
+        bad_ref = valid_metadata.copy()
+        bad_ref.index = pd.Index(ref, name="ReferenceTime")
+        result = CameraTestSuite(
+            MockCamera(data=MockCameraData(metadata=bad_ref))
+        ).test_timestamps_strictly_increasing()
+        assert result.status == Status.FAILED
+        assert "ReferenceTime: 2" in result.message
+        assert "CameraFrameTime" not in result.context["violations"]
+        assert result.context["violations"]["ReferenceTime"]["indices"] == [5, 10]
+
+        # Non-monotonic CameraFrameTime
+        bad_cam = valid_metadata.copy()
+        bad_cam.iloc[7, bad_cam.columns.get_loc("CameraFrameTime")] = bad_cam["CameraFrameTime"].iloc[6]
+        result = CameraTestSuite(
+            MockCamera(data=MockCameraData(metadata=bad_cam))
+        ).test_timestamps_strictly_increasing()
+        assert result.status == Status.FAILED
+        violations = result.context["violations"]
+        assert set(violations) == {"CameraFrameTime"}
+        assert violations["CameraFrameTime"]["count"] == 1
+        assert violations["CameraFrameTime"]["indices"] == [7]
+
     def test_check_dropped_frames(self, valid_metadata, dropped_frames_metadata, jittery_metadata):
         """Test test_check_dropped_frames method."""
         # Test with valid metadata (no dropped frames)

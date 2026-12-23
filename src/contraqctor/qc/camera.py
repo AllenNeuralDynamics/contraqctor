@@ -119,6 +119,40 @@ class CameraTestSuite(Suite):
             )
         return self.pass_test(None, "No dropped frames detected in metadata.")
 
+    def test_timestamps_strictly_increasing(self):
+        """
+        Check that both the metadata index (ReferenceTime) and CameraFrameTime are strictly monotonically increasing.
+        """
+        metadata = self.data_stream.data.metadata
+        series = {
+            "ReferenceTime": np.asarray(metadata.index.values),
+            "CameraFrameTime": np.asarray(metadata["CameraFrameTime"].values),
+        }
+        max_reported = 5
+        violations: dict[str, dict[str, t.Any]] = {}
+        for name, values in series.items():
+            # Index i is offending if values[i] <= values[i - 1]
+            offending = np.flatnonzero(np.diff(values) <= 0) + 1
+            if offending.size > 0:
+                violations[name] = {
+                    "count": int(offending.size),
+                    "indices": [int(i) for i in offending[:max_reported]],
+                    "timestamps": [(values[i - 1].item(), values[i].item()) for i in offending[:max_reported]],
+                }
+
+        if violations:
+            details = "; ".join(
+                f"{name}: {v['count']} non-increasing sample(s), first at positions {v['indices']} "
+                f"(previous, current) = {v['timestamps']}"
+                for name, v in violations.items()
+            )
+            return self.fail_test(
+                None,
+                f"Timestamps are not strictly increasing. {details}",
+                context={"violations": violations},
+            )
+        return self.pass_test(None, "ReferenceTime and CameraFrameTime are strictly increasing.")
+
     def test_match_expected_fps(self):
         """
         Check if the frames per second (FPS) of the video metadata matches the expected FPS."""
