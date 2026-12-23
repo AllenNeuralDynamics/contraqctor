@@ -222,3 +222,8 @@ class Tiff(Reader[np.ndarray]):
 
 stack = Tiff("stack.tif", dtype="uint8")
 ```
+
+## QC reports
+
+- Reports, including those of `HtmlReporter`, are rendered from the `results_report.html` template. A `template_dir` holding only a custom `report.html` now raises `FileNotFoundError`; rename and adapt it to `results_report.html`.
+- `HtmlReporter`'s `serializer=` argument is ignored and emits a `DeprecationWarning`.

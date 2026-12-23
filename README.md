@@ -82,9 +82,9 @@ uv add contraqctor   # or: pip install contraqctor
 ## Documentation
 
 The [documentation](https://allenneuraldynamics.github.io/contraqctor/) has the API reference,
-the [QC results format](https://allenneuraldynamics.github.io/contraqctor/qc-results/), and a
+a [usage guide](https://allenneuraldynamics.github.io/contraqctor/usage/), and a
 [migration guide](https://allenneuraldynamics.github.io/contraqctor/migration-0.7/) for contracts written for
-versions before 0.7. The [examples](examples/) folder has complete scripts.
+versions before 0.7. The [examples](https://github.com/AllenNeuralDynamics/contraqctor/tree/main/examples) folder has complete scripts.
 
 ## Development
 

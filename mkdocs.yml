@@ -93,7 +93,7 @@ nav:
 - Home:
   - index.md
   - Migration to 0.7: migration-0.7.md
-- QC results: qc-results.md
+- Usage: usage.md
 - API Reference:
   - api/index.md
   - Contract:
