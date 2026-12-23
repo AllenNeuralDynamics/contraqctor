@@ -339,18 +339,6 @@ class TestHarpDeviceTestSuite:
         result = HarpDeviceTestSuite(mock_harp_device, commands).test_request_response()
         assert result.status == Status.SKIPPED
 
-    def test_request_response_skips_without_operation_control_write(self, mock_harp_device, mock_harp_device_commands):
-        """OperationControl recorded but never written (old sessions) skips instead of raising."""
-        reads_only = pd.DataFrame(
-            {"value": [0], "message_type": ["Read"]},
-            index=pd.Index([1.0], name="Seconds"),
-        )
-        mock_harp_device_commands._registers["OperationControl"] = MockHarpRegister("OperationControl", reads_only)
-
-        result = HarpDeviceTestSuite(mock_harp_device, mock_harp_device_commands).test_request_response()
-        assert result.status == Status.SKIPPED
-        assert "OperationControl write" in result.message
-
     def test_request_response_skips_unloaded_missing_optional_commands(self, mock_harp_device, tmp_path):
         """A missing optional commands device skips even when it was never loaded."""
         commands = optional(HarpDevice(tmp_path / "missing.harp"))

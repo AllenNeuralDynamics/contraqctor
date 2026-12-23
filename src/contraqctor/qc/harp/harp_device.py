@@ -143,8 +143,6 @@ class HarpDeviceTestSuite(Suite):
             return self.skip_test("No OperationControl command recorded")
         op_ctr: pd.DataFrame = op_ctr_reg.data
         op_ctr = op_ctr[op_ctr["message_type"] == "Write"]
-        if op_ctr.empty:
-            return self.skip_test("No OperationControl write recorded, so there is no reference to check requests from")
         op_ctr = op_ctr.index.values[0]
 
         reg_error = []
