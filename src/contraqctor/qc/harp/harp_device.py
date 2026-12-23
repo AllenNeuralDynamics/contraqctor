@@ -138,11 +138,24 @@ class HarpDeviceTestSuite(Suite):
         if cmds is None or cmds.is_absent or (cmds.optional and not cmds.exists()):
             return self.skip_test("No harp device commands provided")
 
+        # The first OperationControl write marks when the device started answering requests;
+        # without it, requests cannot be matched to replies, so the check fails.
         op_ctr_reg = cmds["OperationControl"]
-        if op_ctr_reg.optional and not op_ctr_reg.exists():
-            return self.skip_test("No OperationControl command recorded")
+        if not op_ctr_reg.exists():
+            return self.fail_test(
+                None,
+                "Cannot check requests against replies: no OperationControl command was recorded "
+                f"(expected {op_ctr_reg.resolved_path}). The first OperationControl write is the "
+                "reference for matching requests to replies.",
+            )
         op_ctr: pd.DataFrame = op_ctr_reg.data
         op_ctr = op_ctr[op_ctr["message_type"] == "Write"]
+        if op_ctr.empty:
+            return self.fail_test(
+                None,
+                "Cannot check requests against replies: OperationControl was recorded but never written. "
+                "The first OperationControl write is the reference for matching requests to replies.",
+            )
         op_ctr = op_ctr.index.values[0]
 
         reg_error = []

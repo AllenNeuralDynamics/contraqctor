@@ -21,6 +21,10 @@ class MockHarpRegister:
         self._data = data
         self._has_data = has_data
         self.optional = False
+        self.resolved_path = f"{name}.bin"
+
+    def exists(self):
+        return self._has_data
 
     @property
     def has_data(self):
@@ -326,8 +330,8 @@ class TestHarpDeviceTestSuite:
         assert result.status == Status.SKIPPED
         assert result.message == expected.message
 
-    def test_request_response_skips_missing_operation_control(self, mock_harp_device, tmp_path):
-        """A commands device whose registers are optional skips when OperationControl was never written."""
+    def test_request_response_fails_without_operation_control_file(self, mock_harp_device, tmp_path):
+        """Commands recorded without an OperationControl file fail: there is no reference to match requests."""
         folder = tmp_path / "Dev.harp"
         folder.mkdir()
         (folder / "device.yml").write_text(
@@ -337,7 +341,17 @@ class TestHarpDeviceTestSuite:
         assert not commands["OperationControl"].exists()
 
         result = HarpDeviceTestSuite(mock_harp_device, commands).test_request_response()
-        assert result.status == Status.SKIPPED
+        assert result.status == Status.FAILED
+        assert "no OperationControl command was recorded" in result.message
+
+    def test_request_response_fails_without_operation_control_write(self, mock_harp_device, mock_harp_device_commands):
+        """OperationControl recorded but never written fails with a message saying so, instead of raising."""
+        reads_only = pd.DataFrame({"value": [0], "message_type": ["Read"]}, index=pd.Index([1.0], name="Seconds"))
+        mock_harp_device_commands._registers["OperationControl"] = MockHarpRegister("OperationControl", reads_only)
+
+        result = HarpDeviceTestSuite(mock_harp_device, mock_harp_device_commands).test_request_response()
+        assert result.status == Status.FAILED
+        assert "never written" in result.message
 
     def test_request_response_skips_unloaded_missing_optional_commands(self, mock_harp_device, tmp_path):
         """A missing optional commands device skips even when it was never loaded."""
