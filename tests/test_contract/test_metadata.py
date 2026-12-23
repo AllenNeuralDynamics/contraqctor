@@ -236,7 +236,6 @@ def _render(ds) -> str:
     return buffer.getvalue()
 
 
-
 class _Target(enum.Enum):
     SPEED = "Speed"
 
