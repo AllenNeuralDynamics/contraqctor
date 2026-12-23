@@ -17,6 +17,19 @@ folder = write_results(results, "qc_output/my_asset", dataset=dataset)
 
 This writes `results.json` and an `assets/` folder (figures and other artifacts) into `qc_output/my_asset`. Passing `dataset` records the contract, session and rig.
 
+## Figures
+
+Build figures with `matplotlib.figure.Figure`, never `matplotlib.pyplot`. A `Figure` made directly is not tracked by pyplot, so saving it opens no window and leaks no memory. QC runs unattended, on rig PCs and servers.
+
+```python
+from matplotlib.figure import Figure
+
+fig = Figure(figsize=(8, 4))
+ax = fig.subplots()
+ax.plot(t, signal)
+return self.pass_test(metrics, context=ContextExportableObj.as_context(fig))
+```
+
 ## Read
 
 ```python
