@@ -50,7 +50,6 @@ class Reporter(abc.ABC):
 
         Args:
             results: List of tagged test results.
-            statistics: Overall statistics for the test run.
             render_context: Whether to include test context.
             render_description: Whether to include test descriptions.
             render_traceback: Whether to include tracebacks for errors.
@@ -95,7 +94,6 @@ class ConsoleReporter(Reporter):
 
         Args:
             results: List of tagged test results.
-            statistics: Overall statistics for the test run.
             render_context: Whether to include test context.
             render_description: Whether to include test descriptions.
             render_traceback: Whether to include tracebacks for errors.
@@ -271,13 +269,11 @@ class HtmlReporter(Reporter):
 
         Args:
             results: List of tagged test results.
-            statistics: Overall statistics for the test run.
             render_context: Whether to include test context.
             render_description: Whether to include test descriptions.
             render_traceback: Whether to include tracebacks for errors.
             render_message: Whether to include test result messages.
             serialize_context_exportable_obj: Whether to serialize ContextExportableObj instances.
-            asset_output_dir: Directory for saving serialized assets (not used for HTML, uses base64).
         """
         template = self.env.get_template("report.html")
 

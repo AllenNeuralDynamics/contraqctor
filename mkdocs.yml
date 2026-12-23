@@ -90,17 +90,21 @@ markdown_extensions:
     base_path:
     - .
 nav:
-- Home: index.md
+- Home:
+  - index.md
+  - Migration to 0.7: migration-0.7.md
 - API Reference:
   - api/index.md
   - Contract:
     - base: api/contract/base.md
     - camera: api/contract/camera.md
+    - collection: api/contract/collection.md
     - core: api/contract/core.md
     - csv: api/contract/csv.md
     - harp: api/contract/harp.md
     - json: api/contract/json.md
     - mux: api/contract/mux.md
+    - render: api/contract/render.md
     - text: api/contract/text.md
     - utils: api/contract/utils.md
   - Qc:
@@ -110,6 +114,8 @@ nav:
     - core: api/qc/core.md
     - csv: api/qc/csv.md
     - harp: api/qc/harp.md
+    - reporters: api/qc/reporters.md
+    - serializers: api/qc/serializers.md
   - Repair:
     - camera: api/repair/camera.md
     - core: api/repair/core.md
@@ -117,5 +123,6 @@ nav:
 - Examples:
   - Contract: doc_examples/contract.md
   - Quality Control: doc_examples/qc.md
+  - Reporters: doc_examples/reporters_demo.md
 watch:
 - src/contraqctor
