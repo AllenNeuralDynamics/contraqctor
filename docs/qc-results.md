@@ -2,20 +2,9 @@
 
 A QC run can be saved as a results folder. The folder can be read back, rendered as an HTML report, collected with other sessions into a Parquet cache, and exported to AIND's `quality_control.json`. The functions are in `contraqctor.qc.results` and `contraqctor.qc.export`.
 
-## Folder layout
+## Results folder
 
-A results folder is any folder holding a `results.json` and an `assets/` folder. The writer does not add a folder of its own: the caller chooses the folder. A QC runner that writes the results of many assets to one output folder uses one results folder per asset:
-
-```
-<output>/
-  <asset>/
-    results.json
-    assets/
-      Behavior.test_event_plot.asset.png
-      ...
-```
-
-To keep the results inside a raw data asset, write them to `<asset>/contraqctor_qc/`. Older versions of contraqctor always wrote this nested layout; such folders are still read (see [Reading](#reading)).
+A results folder is any folder holding a `results.json` and an `assets/` folder. The caller chooses the folder; the writer does not add one of its own.
 
 - `results.json` holds one `ResultsFile`: `format_version` (currently `1`), `created` (UTC), `contraqctor_version`, `contract` (name and version), `session` and `rig` metadata, a `summary` with the number of results per status, and `results`.
 - Each entry in `results` records the `group`, `suite`, `test`, the `stream` it checked (`path` and dynamic collection `instance`), the `status` (`passed`, `failed`, `warning`, `skipped` or `error`), the `message` and `description`, scalar `metrics` with optional `metric_specs` (unit, min, max), `tables`, `artifacts`, other JSON `data`, and `error` details.
