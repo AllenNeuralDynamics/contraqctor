@@ -49,6 +49,9 @@ jobs:
       - name: Run codespell
         run: uv run codespell --check-filenames
 
+      - name: Run pyright
+        run: uv run pyright
+
       - name: Run pytest
         run: uv run pytest --cov contraqctor
 

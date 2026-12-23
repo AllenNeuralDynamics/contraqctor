@@ -42,7 +42,7 @@ Changelog = "https://github.com/AllenNeuralDynamics/contraqctor/releases"
 
 [dependency-groups]
 
-dev = ['codespell', 'pytest', 'pytest-cov', 'pytest-env', 'ruff', 'interrogate']
+dev = ['codespell', 'pytest', 'pytest-cov', 'pytest-env', 'ruff', 'interrogate', 'pyright']
 
 docs = [
     'mkdocs',
@@ -91,3 +91,9 @@ exclude = [
     "examples",
     "site",
 ]
+
+[tool.pyright]
+include = ["tests/typing"]
+pythonVersion = "3.11"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportDeprecated = "error"
