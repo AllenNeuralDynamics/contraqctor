@@ -271,7 +271,7 @@ wheels = [
 
 [[package]]
 name = "contraqctor"
-version = "0.6.1"
+version = "0.7.0"
 source = { editable = "." }
 dependencies = [
     { name = "aind-behavior-services" },
@@ -309,11 +309,11 @@ dev = [
 ]
 docs = [
     { name = "mkdocstrings", extra = ["python"] },
-    { name = "pymdown-extensions", version = "10.21.2", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and sys_platform != 'win32') or (python_full_version < '3.11.5' and sys_platform == 'win32')" },
-    { name = "pymdown-extensions", version = "14.0.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and sys_platform != 'win32') or (python_full_version >= '3.11.5' and sys_platform == 'win32')" },
+    { name = "pymdown-extensions", version = "10.21.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11.5' or (python_full_version >= '3.11.5' and python_full_version < '3.14' and sys_platform != 'win32')" },
+    { name = "pymdown-extensions", version = "14.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or (python_full_version >= '3.11.5' and python_full_version < '3.14' and sys_platform == 'win32')" },
     { name = "ruff" },
-    { name = "zensical", version = "0.0.43", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and sys_platform != 'win32') or (python_full_version < '3.11.5' and sys_platform == 'win32')" },
-    { name = "zensical", version = "0.1.7", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and sys_platform != 'win32') or (python_full_version >= '3.11.5' and sys_platform == 'win32')" },
+    { name = "zensical", version = "0.0.43", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11.5' or (python_full_version >= '3.11.5' and python_full_version < '3.14' and sys_platform != 'win32')" },
+    { name = "zensical", version = "0.1.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or (python_full_version >= '3.11.5' and python_full_version < '3.14' and sys_platform == 'win32')" },
 ]
 
 [package.metadata]
@@ -971,8 +971,8 @@ dependencies = [
     { name = "colorama", marker = "sys_platform == 'win32'" },
     { name = "ghp-import" },
     { name = "jinja2" },
-    { name = "markdown", version = "3.10.2", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and sys_platform != 'win32') or (python_full_version < '3.11.5' and sys_platform == 'win32')" },
-    { name = "markdown", version = "3.11.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and sys_platform != 'win32') or (python_full_version >= '3.11.5' and sys_platform == 'win32')" },
+    { name = "markdown", version = "3.10.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11.5' or (python_full_version >= '3.11.5' and python_full_version < '3.14' and sys_platform != 'win32')" },
+    { name = "markdown", version = "3.11.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or (python_full_version >= '3.11.5' and python_full_version < '3.14' and sys_platform == 'win32')" },
     { name = "markupsafe" },
     { name = "mergedeep" },
     { name = "mkdocs-get-deps" },
@@ -992,8 +992,8 @@ name = "mkdocs-autorefs"
 version = "1.4.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "markdown", version = "3.10.2", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and sys_platform != 'win32') or (python_full_version < '3.11.5' and sys_platform == 'win32')" },
-    { name = "markdown", version = "3.11.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and sys_platform != 'win32') or (python_full_version >= '3.11.5' and sys_platform == 'win32')" },
+    { name = "markdown", version = "3.10.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11.5' or (python_full_version >= '3.11.5' and python_full_version < '3.14' and sys_platform != 'win32')" },
+    { name = "markdown", version = "3.11.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or (python_full_version >= '3.11.5' and python_full_version < '3.14' and sys_platform == 'win32')" },
     { name = "markupsafe" },
     { name = "mkdocs" },
 ]
@@ -1022,13 +1022,13 @@ version = "1.0.8"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jinja2" },
-    { name = "markdown", version = "3.10.2", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and sys_platform != 'win32') or (python_full_version < '3.11.5' and sys_platform == 'win32')" },
-    { name = "markdown", version = "3.11.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and sys_platform != 'win32') or (python_full_version >= '3.11.5' and sys_platform == 'win32')" },
+    { name = "markdown", version = "3.10.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11.5' or (python_full_version >= '3.11.5' and python_full_version < '3.14' and sys_platform != 'win32')" },
+    { name = "markdown", version = "3.11.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or (python_full_version >= '3.11.5' and python_full_version < '3.14' and sys_platform == 'win32')" },
     { name = "markupsafe" },
     { name = "mkdocs" },
     { name = "mkdocs-autorefs" },
-    { name = "pymdown-extensions", version = "10.21.2", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.14' and sys_platform != 'win32') or (python_full_version < '3.11.5' and sys_platform == 'win32')" },
-    { name = "pymdown-extensions", version = "14.0.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and sys_platform != 'win32') or (python_full_version >= '3.11.5' and sys_platform == 'win32')" },
+    { name = "pymdown-extensions", version = "10.21.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11.5' or (python_full_version >= '3.11.5' and python_full_version < '3.14' and sys_platform != 'win32')" },
+    { name = "pymdown-extensions", version = "14.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14' or (python_full_version >= '3.11.5' and python_full_version < '3.14' and sys_platform == 'win32')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/27/cc/e3ed8b16851f5d664dffcf8f55fc60d0d3f736a3edca21d1508105d1255a/mkdocstrings-1.0.8.tar.gz", hash = "sha256:b50fc326230906425c82ee9ec59b80e5db00892b2b593d4d0b841a0d4acf537b", size = 107444, upload-time = "2026-10-19T15:43:02.157Z" }
 wheels = [
