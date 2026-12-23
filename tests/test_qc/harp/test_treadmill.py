@@ -183,6 +183,50 @@ class TestHarpTreadmillTestSuite:
         assert result.status == Status.FAILED
         assert result.message is not None and "Total ticks is zero" in result.message
 
+    def test_movement(self, mock_treadmill_device, mock_treadmill_device_zero_ticks):
+        suite = HarpTreadmillTestSuite(mock_treadmill_device)
+        suite.setup_suite()
+        result = suite.test_movement()
+        assert result.status == Status.PASSED
+        assert result.result["total_abs_ticks"] >= 200
+
+        suite = HarpTreadmillTestSuite(mock_treadmill_device_zero_ticks)
+        suite.setup_suite()
+        result = suite.test_movement()
+        assert result.status == Status.FAILED
+        assert result.message is not None and "barely moved" in result.message
+
+    def test_movement_counts_back_and_forth(self, mock_treadmill_device):
+        # Oscillating encoder: net displacement ~0 but total absolute ticks is large.
+        encoder = np.tile([0, 50], 500)
+        df = mock_treadmill_device["SensorData"].data
+        df["encoder"] = encoder
+        suite = HarpTreadmillTestSuite(mock_treadmill_device)
+        suite.setup_suite()
+        result = suite.test_movement()
+        assert result.status == Status.PASSED
+        assert abs(result.result["net_ticks"]) <= 50
+
+    def test_movement_threshold(self, mock_treadmill_device):
+        df = mock_treadmill_device["SensorData"].data
+        df["encoder"] = np.concatenate([np.zeros(500), np.full(500, 100)])
+        result_default = HarpTreadmillTestSuite(mock_treadmill_device)
+        result_default.setup_suite()
+        assert result_default.test_movement().status == Status.FAILED
+
+        suite = HarpTreadmillTestSuite(mock_treadmill_device, min_total_ticks=50)
+        suite.setup_suite()
+        assert suite.test_movement().status == Status.PASSED
+
+    def test_movement_wraparound(self, mock_treadmill_device):
+        df = mock_treadmill_device["SensorData"].data
+        df["encoder"] = np.concatenate([np.full(500, 2**32 - 5), np.full(500, 5)])
+        suite = HarpTreadmillTestSuite(mock_treadmill_device, min_total_ticks=11)
+        suite.setup_suite()
+        result = suite.test_movement()
+        assert result.result["total_abs_ticks"] == 10
+        assert result.status == Status.FAILED
+
     def test_torque_range(self, mock_treadmill_device, mock_treadmill_device_bad_torque):
         suite = HarpTreadmillTestSuite(mock_treadmill_device)
         suite.setup_suite()
