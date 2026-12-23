@@ -1,6 +1,7 @@
 import abc
 import contextvars
 import dataclasses
+import fnmatch
 import functools
 import inspect
 import itertools
@@ -295,6 +296,11 @@ def implicit_pass(func: t.Callable[..., t.Any]) -> t.Callable[..., Result]:
     return wrapper
 
 
+def _matches_any(name: str, patterns: t.Iterable[str]) -> bool:
+    """Return True if ``name`` matches any of the given fnmatch patterns."""
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
+
+
 class Suite(abc.ABC):
     """Base class for test suites.
 
@@ -357,14 +363,23 @@ class Suite(abc.ABC):
         ```
     """
 
+    disabled_tests: t.ClassVar[t.Collection[str]] = ()
+    """Names or :mod:`fnmatch` patterns of tests to deselect.
+
+    Deselected tests are not collected by :meth:`get_tests`, so they are never run
+    and do not appear in results (like pytest's ``--deselect``/``-k``). Can be set on
+    a subclass or overridden per instance.
+    """
+
     def get_tests(self) -> t.Generator[ITest, None, None]:
-        """Find all methods starting with 'test'.
+        """Find all methods starting with 'test', excluding :attr:`disabled_tests`.
 
         Yields:
             ITest: Test methods found in the suite.
         """
+        disabled = tuple(self.disabled_tests)
         for name, method in inspect.getmembers(self, predicate=inspect.ismethod):
-            if name.startswith("test"):
+            if name.startswith("test") and not _matches_any(name, disabled):
                 yield method
 
     @property
@@ -1307,11 +1322,12 @@ class Runner:
             console: Optional rich Console instance for progress display.
         """
         self.suites: t.Dict[t.Optional[str], t.List[Suite]] = {}
+        self._excluded: t.Dict[int, t.Tuple[str, ...]] = {}
         self._results: t.Optional[t.List[_TaggedResult]] = None
         self._console = console or Console()
 
     @t.overload
-    def add_suite(self, suite: Suite) -> t.Self:
+    def add_suite(self, suite: Suite, *, exclude: t.Optional[t.Iterable[str]] = None) -> t.Self:
         """Add a test suite to the runner without specifying a group.
 
         Args:
@@ -1322,7 +1338,7 @@ class Runner:
         """
 
     @t.overload
-    def add_suite(self, suite: Suite, group: str) -> t.Self:
+    def add_suite(self, suite: Suite, group: str, *, exclude: t.Optional[t.Iterable[str]] = None) -> t.Self:
         """Add a test suite to the runner with a specific group.
 
         Args:
@@ -1333,12 +1349,18 @@ class Runner:
             Runner: Self for method chaining.
         """
 
-    def add_suite(self, suite: Suite, group: t.Optional[str] = None) -> t.Self:
+    def add_suite(
+        self, suite: Suite, group: t.Optional[str] = None, *, exclude: t.Optional[t.Iterable[str]] = None
+    ) -> t.Self:
         """Add a test suite to the runner.
 
         Args:
             suite: Test suite to add.
             group: Optional group name for organizing suites. Defaults to None.
+            exclude: Optional test names or :mod:`fnmatch` patterns (e.g.
+                ``"test_has_errors_on_load"`` or ``"test_*_timing"``) to deselect
+                for this suite. Deselected tests are not run and are not reported,
+                in addition to any :attr:`Suite.disabled_tests`.
 
         Returns:
             Runner: Self for method chaining.
@@ -1354,8 +1376,13 @@ class Runner:
             runner.add_suite(DataSuite(), "Data Validation")
             runner.add_suite(VisualizationSuite(), "Data Validation")
             runner.add_suite(ApiSuite(), "API Tests")
+
+            # Deselect specific tests (by name or fnmatch pattern)
+            runner.add_suite(ContractSuite(), "Contract", exclude=["test_has_errors_on_load"])
             ```
         """
+        if exclude is not None:
+            self._excluded[id(suite)] = self._excluded.get(id(suite), ()) + tuple(exclude)
         self._update_suites(suite, group)
         return self
 
@@ -1387,7 +1414,10 @@ class Runner:
         tests: t.List[_TaggedTest] = []
         for group, suites in self.suites.items():
             for suite in suites:
+                excluded = self._excluded.get(id(suite), ())
                 for test in suite.get_tests():
+                    if _matches_any(test.__name__, excluded):
+                        continue
                     tests.append(_TaggedTest(suite=suite, group=group, test=test))
         return tests
 
