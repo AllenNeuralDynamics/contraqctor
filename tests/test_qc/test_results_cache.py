@@ -434,5 +434,12 @@ def test_import_without_pyarrow(monkeypatch, tmp_path):
     module = importlib.import_module("contraqctor.qc.results")
     rows = module.cache_rows(_results_file(T0), session_id="s", asset_name="a", location="l")
     assert len(rows["results"]) == 2
-    with pytest.raises(ImportError, match=r"contraqctor\[cache\]"):
-        module.append_to_cache(tmp_path, [])
+    cache = tmp_path / "cache"
+    for call in (
+        lambda: module.append_to_cache(cache, []),
+        lambda: module.build_cache([tmp_path / "missing"], cache),
+        lambda: module.compact_cache(cache),
+    ):
+        with pytest.raises(ImportError, match=r"pip install contraqctor\[cache\]"):
+            call()
+    assert not cache.exists()

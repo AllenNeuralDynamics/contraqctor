@@ -4,9 +4,7 @@ A results folder is any folder holding ``results.json`` and ``assets/``. Folders
 by older versions, which nested it as ``<folder>/contraqctor_qc``, are still read: every
 function here also accepts the parent of a ``contraqctor_qc`` results folder.
 
-Paths may be ``str``, ``os.PathLike`` or any pathlib-like object (for example an
-fsspec-backed ``UPath``); only ``/``, ``exists``, ``read_text`` and ``read_bytes`` are
-used on them.
+Paths may be ``str`` or ``os.PathLike``.
 """
 
 import json
@@ -76,7 +74,7 @@ def read_results(folder: t.Any) -> ResultsFile:
 
     Args:
         folder: The results folder, or a folder holding ``contraqctor_qc/results.json``:
-            a ``str``, ``os.PathLike`` or pathlib-like object (for example a ``UPath``).
+            a ``str`` or ``os.PathLike``.
 
     Returns:
         ResultsFile: The validated results file.

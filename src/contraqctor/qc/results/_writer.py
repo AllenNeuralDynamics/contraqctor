@@ -1,8 +1,6 @@
 """Write QC results as a results folder: ``results.json`` and an ``assets`` folder.
 
-Paths may be ``str``, ``os.PathLike`` or any pathlib-like object (for example an
-fsspec-backed ``UPath``); only ``/``, ``mkdir``, ``write_text``, ``exists``, ``is_dir``,
-``iterdir``, ``unlink`` and ``rmdir`` are used on them.
+Results are written to a folder on disk; paths may be ``str`` or ``os.PathLike``.
 """
 
 import datetime
@@ -284,43 +282,23 @@ def to_results_file(
     )
 
 
-def _as_path(folder: t.Any) -> t.Any:
-    """Return ``folder`` as a path.
-
-    A URL string (one containing ``://``, such as ``s3://bucket/session``) becomes a
-    ``upath.UPath``; any other ``str`` or plain ``os.PathLike`` becomes ``pathlib.Path``.
+def _as_path(folder: str | os.PathLike[str]) -> Path:
+    """Return ``folder`` as a local ``pathlib.Path``.
 
     Args:
-        folder: A string, ``os.PathLike`` or pathlib-like object.
+        folder: A ``str`` or ``os.PathLike`` pointing to a folder on disk.
 
     Returns:
-        The path; pathlib-like objects are returned untouched.
-
-    Raises:
-        ValueError: If ``folder`` is a URL string and ``universal-pathlib`` is not installed.
+        The path.
     """
-    if isinstance(folder, str):
-        if "://" in folder:
-            try:
-                from upath import UPath
-            except ImportError as error:
-                raise ValueError(
-                    f"{folder!r} is a URL; install `universal-pathlib` to use it, "
-                    "or pass a path object (for example a `UPath`) instead of a string."
-                ) from error
-            return UPath(folder)
-        return Path(folder)
-    if hasattr(folder, "mkdir") and hasattr(folder, "__truediv__"):
-        return folder
     return Path(os.fspath(folder))
 
 
 def _remove_tree(path: t.Any) -> None:
     """Delete a folder and everything in it, or a file, using only the pathlib API.
 
-    Removing an emptied folder may fail without harm: object stores have no empty
-    prefixes, so ``FileNotFoundError`` and ``NotADirectoryError`` are ignored, and a
-    ``PermissionError`` (for example a folder held open on Windows) is logged as a
+    Removing an emptied folder may fail without harm: ``FileNotFoundError`` and
+    ``NotADirectoryError`` are ignored, and a ``PermissionError`` (for example a folder held open on Windows) is logged as a
     warning and left in place.
 
     Args:
@@ -381,14 +359,12 @@ def write_results(
     Args:
         results: Results by group, as returned by ``Runner.run_all``, or a flat sequence
             (group ``None``).
-        folder: The results folder: a ``str``, ``os.PathLike`` or pathlib-like object
-            (for example a ``UPath``).
+        folder: The results folder on disk: a ``str`` or ``os.PathLike``.
         dataset: The dataset the results were computed on; gives the contract, session and rig.
         registry: Codecs used to encode artifacts. Defaults to :func:`default_registry`.
 
     Returns:
-        The results folder: a ``pathlib.Path`` for a ``str`` or ``os.PathLike``
-        input, otherwise the same type as ``folder``.
+        The results folder, as a ``pathlib.Path``.
     """
     root = _as_path(folder)
     root.mkdir(parents=True, exist_ok=True)

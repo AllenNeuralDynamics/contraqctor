@@ -4,7 +4,6 @@ import importlib.util
 import json
 import logging
 import re
-import sys
 from pathlib import Path
 
 import matplotlib
@@ -13,7 +12,6 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import pytest
-import upath
 from aind_behavior_services.rig import Rig
 from aind_behavior_services.session import Session
 
@@ -220,43 +218,13 @@ def test_rewrite_clears_old_assets(tmp_path):
     assert _load(out).results == []
 
 
-def test_writes_to_memory_upath():
-    folder = upath.UPath("memory://qc/s1")
-    out = write_results([_asset_result()], folder)
-    assert isinstance(out, upath.UPath)
-    loaded = ResultsFile.model_validate_json(out.joinpath(RESULTS_FILE).read_text())
-    (entry,) = loaded.results
-    assert out.joinpath(entry.artifacts[0].path).exists()
-
-
-def test_writes_twice_to_same_memory_upath():
-    folder = upath.UPath("memory://qc/twice")
-    write_results([_asset_result()], folder)
-    out = write_results([_asset_result(), _asset_result()], folder)
-    loaded = ResultsFile.model_validate_json(out.joinpath(RESULTS_FILE).read_text())
-    assert len(loaded.results) == 2
-    paths = sorted(entry.artifacts[0].path for entry in loaded.results)
-    assert len(set(paths)) == 2
-    assert all(out.joinpath(path).exists() for path in paths)
-    assert len(list(out.joinpath(ASSETS_FOLDER).iterdir())) == 2
-
-
-def test_url_string_becomes_upath():
-    out = write_results([], "memory://qc/from-string")
-    assert isinstance(out, upath.UPath)
-    assert out.joinpath(RESULTS_FILE).exists()
-    assert isinstance(_as_path("memory://qc/x"), upath.UPath)
-
-
-def test_url_string_without_upath_raises(monkeypatch):
-    monkeypatch.setitem(sys.modules, "upath", None)
-    with pytest.raises(ValueError, match="universal-pathlib"):
-        _as_path("s3://bucket/session")
-    assert isinstance(_as_path("plain/folder"), Path)
+def test_as_path_is_a_local_path():
+    assert _as_path("plain/folder") == Path("plain/folder")
+    assert isinstance(_as_path(Path("x")), Path)
 
 
 class _FakeDir:
-    """A folder whose ``rmdir`` raises, like an object store prefix or a locked folder."""
+    """A folder whose ``rmdir`` raises, like a locked folder."""
 
     def __init__(self, error):
         self.error = error

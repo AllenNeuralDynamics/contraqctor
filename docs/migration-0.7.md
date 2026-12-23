@@ -1,7 +1,12 @@
 # Migrating to 0.7
 
 Contracts are now declared as classes. Each stream is a class attribute, its name defaults to the attribute name,
-and the type checker knows what every attribute is. There are no compatibility shims for the old API.
+and the type checker knows what every attribute is.
+
+!!! warning "0.7 removes the old contract API"
+    Contracts written for 0.6 and earlier do not run on 0.7: `DataStreamCollection`, `reader_params` and the other
+    old names are gone, and there is no compatibility layer. Convert your contracts with this guide before upgrading,
+    or pin `contraqctor<0.7` until you do.
 
 ## Before and after
 

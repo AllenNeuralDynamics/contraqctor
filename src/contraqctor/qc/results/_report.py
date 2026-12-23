@@ -181,7 +181,7 @@ def render_report(
 
     Args:
         folder: The results folder, or a folder holding ``contraqctor_qc/results.json``:
-            a ``str``, ``os.PathLike`` or pathlib-like object (for example a ``UPath``).
+            a ``str`` or ``os.PathLike``.
         output: The HTML file to write.
         title: Title of the page.
         default_group_name: Name shown for results without a group.
