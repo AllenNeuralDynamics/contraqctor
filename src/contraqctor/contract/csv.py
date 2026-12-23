@@ -1,65 +1,52 @@
-from dataclasses import dataclass
-from typing import Optional
+"""``Csv``: a CSV file read into a DataFrame."""
+
+from typing import Any
 
 import pandas as pd
 
-from .base import DataStream, FilePathBaseParam
+from .base import Reader
+
+__all__ = ["Csv"]
 
 
-@dataclass
-class CsvParams(FilePathBaseParam):
-    """Parameters for CSV file processing.
-
-    Extends the base file path parameters with CSV-specific options.
+class Csv(Reader[pd.DataFrame]):
+    """A CSV file read into a pandas DataFrame.
 
     Attributes:
-        delimiter: Custom delimiter character for CSV parsing. If None, the default comma delimiter is used.
-        strict_header: If True, treats the first row as a header. Otherwise, no header is assumed.
-        index: Column name to set as the DataFrame index. If None, default numeric indices are used.
-    """
-
-    delimiter: Optional[str] = None
-    strict_header: bool = True
-    index: Optional[str] = None
-
-
-class Csv(DataStream[pd.DataFrame, CsvParams]):
-    """CSV file data stream provider.
-
-    A data stream implementation for reading CSV files into pandas DataFrames
-    with configurable parameters for delimiter, header handling, and indexing.
-
-    Args:
-        DataStream: Base class for data stream providers.
+        delimiter: Delimiter character. ``None`` uses pandas' default (comma).
+        strict_header: If True, the first row is the header. Otherwise no header is assumed.
+        index: Column to set as the DataFrame index. ``None`` keeps the default numeric index.
 
     Examples:
         ```python
-        from contraqctor.contract.csv import Csv, CsvParams
-
-        # Create and load a CSV stream
-        params = CsvParams(path="data/european_data.csv", delimiter=";")
-        csv_stream = Csv("measurements", reader_params=params)
-        csv_stream.load()
-
-        # Access the DataFrame
-        df = csv_stream.data
-        filtered = df[df["temperature"] > 25]
+        positions = Csv("OperationControl/CurrentPosition.csv", index="Seconds")
+        df = positions.data
         ```
     """
 
-    @staticmethod
-    def _reader(params: CsvParams) -> pd.DataFrame:
-        """Read CSV file into a pandas DataFrame.
+    delimiter: str | None = None
+    strict_header: bool = True
+    index: str | None = None
 
-        Args:
-            params: Parameters for CSV reading configuration.
+    def _read(self) -> pd.DataFrame:
+        """Read the file into a DataFrame.
 
         Returns:
-            pd.DataFrame: DataFrame containing the parsed CSV data.
+            The parsed CSV data.
         """
-        data = pd.read_csv(params.path, delimiter=params.delimiter, header=0 if params.strict_header else None)
-        if params.index is not None:
-            data.set_index(params.index, inplace=True)
+        with self.resolved_path.open("r", encoding="utf-8", newline="") as file:
+            data = pd.read_csv(file, delimiter=self.delimiter, header=0 if self.strict_header else None)
+        if self.index is not None:
+            data.set_index(self.index, inplace=True)
         return data
 
-    make_params = CsvParams
+    def _describe_details(self) -> dict[str, Any]:
+        """Describe the columns and row count, only when the data is loaded.
+
+        Returns:
+            ``columns`` and ``n_rows``, or an empty dict when there is no data.
+        """
+        if not self.has_data:
+            return {}
+        df = self.data
+        return {"columns": [str(c) for c in df.columns], "n_rows": len(df)}

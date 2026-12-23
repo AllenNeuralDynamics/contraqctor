@@ -1,6 +1,6 @@
 import numpy as np
 import pandas as pd
-from matplotlib import pyplot as plt
+from matplotlib.figure import Figure
 from scipy.interpolate import interp1d
 from scipy.signal import butter, filtfilt, find_peaks, iirnotch
 from typing_extensions import override
@@ -33,7 +33,7 @@ class HarpSniffDetectorTestSuite(HarpDeviceTypeTestSuite):
         from contraqctor.qc.base import Runner
 
         # Create and load the sniff detector device
-        device = HarpDevice("sniff", reader_params=params).load()
+        device = HarpDevice("SniffDetector.harp").load()
 
         # Create the test suite with custom thresholds
         suite = HarpSniffDetectorTestSuite(
@@ -61,6 +61,10 @@ class HarpSniffDetectorTestSuite(HarpDeviceTypeTestSuite):
         clipping_thr: float = 0.05,
         sudden_jumps_thr: float = 0.001,
         notch_filter_freq: float = 50,
+        amplitude_fail_thr: float = 10.0,
+        amplitude_warn_thr: float = 20.0,
+        artifact_z_thr: float = 8.0,
+        artifact_time_warn_thr: float = 0.10,
     ):
         """Initialize the Sniff Detector test suite.
 
@@ -71,6 +75,16 @@ class HarpSniffDetectorTestSuite(HarpDeviceTypeTestSuite):
             clipping_thr: Threshold for the clipping detection test. Defaults to 0.05.
             sudden_jumps_thr: Threshold for the sudden jumps detection test. Defaults to 0.001.
             notch_filter_freq: Frequency (Hz) for the notch filter. Defaults to 50.
+            amplitude_fail_thr: Fail if the typical signal swing (raw ADC counts) is below this
+                value, which indicates a dead or disconnected sensor. Defaults to 10.
+            amplitude_warn_thr: Warn if the typical signal swing is below this value. Defaults to 20.
+            artifact_z_thr: A spike counts as an artifact when it is more than this many standard
+                deviations away from the (filtered) signal mean. Defaults to 8.
+            artifact_time_warn_thr: Warn if artifacts affect more than this fraction of the
+                recording. Defaults to 0.10.
+
+        Default thresholds for the amplitude and artifact checks were calibrated on ~4.2k VR-foraging sessions (raw ``RawVoltage`` register); see
+        https://github.com/AllenNeuralDynamics/contraqctor/issues/111.
         """
         super().__init__(harp_device)
         self.harp_device = harp_device
@@ -79,6 +93,11 @@ class HarpSniffDetectorTestSuite(HarpDeviceTypeTestSuite):
         self.clipping_thr = clipping_thr
         self.sudden_jumps_thr = sudden_jumps_thr
         self.notch_filter_freq = notch_filter_freq
+        self.amplitude_fail_thr = amplitude_fail_thr
+        self.amplitude_warn_thr = amplitude_warn_thr
+        self.artifact_z_thr = artifact_z_thr
+        self.artifact_time_warn_thr = artifact_time_warn_thr
+        self._cache: dict = {}
         self.data: pd.Series
         self.fs: float
 
@@ -95,6 +114,7 @@ class HarpSniffDetectorTestSuite(HarpDeviceTypeTestSuite):
         data = self.harp_device["RawVoltage"].data.copy()
         self.data = data[data["message_type"] == "Event"]["value"]
         self.fs = self.harp_device["RawVoltageDispatchRate"].data["value"].iloc[-1]
+        self._cache = {}
 
     def test_sampling_rate(self):
         """Tests if the sampling rate of the sniff detector is within nominal values"""
@@ -186,7 +206,8 @@ class HarpSniffDetectorTestSuite(HarpDeviceTypeTestSuite):
         peaks, _ = find_peaks(y_filtered, height=0.5 * np.std(y_filtered), prominence=2.5)
 
         # Create the asset and pass it in the context
-        fig, axes = plt.subplots(2, 1, figsize=(10, 8))
+        fig = Figure(figsize=(10, 8))
+        axes = fig.subplots(2, 1)
 
         axes[0].plot(t_uniform, y_uniform, "b-")
         axes[0].plot(t_uniform[peaks], y_uniform[peaks], "ro")
@@ -195,6 +216,8 @@ class HarpSniffDetectorTestSuite(HarpDeviceTypeTestSuite):
         axes[0].set_ylabel("Amplitude")
         middle_time = (t_uniform[0] + t_uniform[-1]) / 2
         axes[0].set_xlim(middle_time - 30 / 2, middle_time + 30 / 2)
+
+        context = ContextExportableObj.as_context(fig)
 
         if len(peaks) >= 2:
             ipi = np.diff(peaks) * dt
@@ -222,7 +245,6 @@ class HarpSniffDetectorTestSuite(HarpDeviceTypeTestSuite):
 
             fig.tight_layout()
 
-            context = ContextExportableObj.as_context(fig)
             context.update(metrics)
             min_max_breathing_rate = (2, 10)  # in Hz
             if min_max_breathing_rate[0] <= breathing_rate <= min_max_breathing_rate[1]:
@@ -238,3 +260,80 @@ class HarpSniffDetectorTestSuite(HarpDeviceTypeTestSuite):
             return self.fail_test(
                 {"num_peaks": len(peaks)}, "Failed to detect sufficient peaks in the breathing signal", context=context
             )
+
+    # Checks calibrated in issue #111
+    # (https://github.com/AllenNeuralDynamics/contraqctor/issues/111)
+    _ARTIFACT_PADDING_S = 2.0
+
+    def _uniform(self) -> np.ndarray:
+        """Raw signal linearly interpolated onto a uniform grid at ``fs``."""
+        if "uniform" not in self._cache:
+            t = np.asarray(self.data.index.values, dtype=float)
+            x = np.asarray(self.data.values, dtype=float)
+            self._cache["uniform"] = np.interp(np.arange(t[0], t[-1], 1.0 / self.fs), t, x)
+        return self._cache["uniform"]
+
+    def test_amplitude(self):
+        """Checks that the sensor signal actually moves (catches dead, flat or disconnected sensors).
+
+        The signal is cut into 1-second pieces; for each piece we measure how far the signal
+        swings (the spread between its 5th and 95th percentile, in raw ADC counts) and average
+        those swings. A working sensor swings by tens to thousands of counts with each breath;
+        a dead one barely moves. Defaults come from issue #111.
+        """
+        x = self._uniform()
+        block = max(1, int(round(self.fs)))
+        n = len(x) // block
+        if n == 0:
+            amplitude = float(np.ptp(np.percentile(x, [5, 95]))) if len(x) else 0.0
+        else:
+            lo, hi = np.percentile(x[: n * block].reshape(n, block), [5, 95], axis=1)
+            amplitude = float(np.mean(hi - lo))
+        if amplitude < self.amplitude_fail_thr:
+            return self.fail_test(
+                amplitude,
+                f"The signal barely changes (swing of {amplitude:.1f} counts, minimum {self.amplitude_fail_thr}). "
+                "The sensor is probably dead, disconnected or not near the animal.",
+            )
+        if amplitude < self.amplitude_warn_thr:
+            return self.warn_test(
+                amplitude,
+                f"The signal is weak (swing of {amplitude:.1f} counts, expected at least {self.amplitude_warn_thr}). "
+                "Check the sensor placement and connection.",
+            )
+        return self.pass_test(amplitude, f"The signal swings by {amplitude:.1f} counts, as expected.")
+
+    def test_artifacts(self):
+        """Checks how much of the recording is ruined by large spikes.
+
+        After removing slow drift and high-frequency noise, any point more than
+        ``artifact_z_thr`` standard deviations from the mean is a spike; a couple of seconds
+        around each spike are also marked as affected. Warns if too much of the recording is
+        affected. Defaults come from issue #111.
+        """
+        x = self._uniform()
+        b, a = butter(2, [1.0, min(40.0, 0.45 * self.fs)], "bandpass", fs=self.fs)
+        y = filtfilt(b, a, x) if len(x) > 3 * max(len(a), len(b)) else x - np.mean(x)
+        sd = np.std(y)
+        mask = np.abs(y - np.mean(y)) > self.artifact_z_thr * sd if sd > 0 else np.zeros(len(y), dtype=bool)
+        pad = int(round(self._ARTIFACT_PADDING_S * self.fs))
+        if mask.any() and pad > 0:
+            mask = np.convolve(mask.astype(int), np.ones(2 * pad + 1, dtype=int), mode="same") > 0
+        edges = np.diff(np.concatenate([[0], mask.astype(int), [0]]))
+        metrics = {
+            "artifact_count": int(np.sum(edges == 1)),
+            "artifact_time_fraction": float(np.mean(mask)) if len(mask) else 0.0,
+        }
+        frac = metrics["artifact_time_fraction"]
+        if frac > self.artifact_time_warn_thr:
+            return self.warn_test(
+                metrics,
+                f"Large spikes affect {frac:.1%} of the recording (more than {self.artifact_time_warn_thr:.0%}). "
+                "Check for loose cables or the animal disturbing the sensor.",
+                context=metrics,
+            )
+        return self.pass_test(
+            metrics,
+            f"{metrics['artifact_count']} large spike(s), affecting {frac:.1%} of the recording.",
+            context=metrics,
+        )

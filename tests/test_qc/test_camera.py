@@ -3,9 +3,11 @@
 from unittest.mock import Mock
 
 import cv2
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib.figure import Figure
 
 from contraqctor.qc.base import Status
 from contraqctor.qc.camera import CameraTestSuite
@@ -154,6 +156,38 @@ class TestCameraTestSuite:
         result = suite.test_metadata_shape()
         assert result.status == Status.FAILED
         assert "does not have loaded data" in result.message
+
+    def test_timestamps_strictly_increasing(self, valid_metadata):
+        """Test test_timestamps_strictly_increasing method."""
+        suite = CameraTestSuite(MockCamera(data=MockCameraData(metadata=valid_metadata)))
+        result = suite.test_timestamps_strictly_increasing()
+        assert result.status == Status.PASSED
+
+        # Non-monotonic ReferenceTime (repeat at position 5, backwards jump at 10)
+        ref = valid_metadata.index.values.copy()
+        ref[5] = ref[4]
+        ref[10] = ref[8]
+        bad_ref = valid_metadata.copy()
+        bad_ref.index = pd.Index(ref, name="ReferenceTime")
+        result = CameraTestSuite(
+            MockCamera(data=MockCameraData(metadata=bad_ref))
+        ).test_timestamps_strictly_increasing()
+        assert result.status == Status.FAILED
+        assert "ReferenceTime: 2" in result.message
+        assert "CameraFrameTime" not in result.context["violations"]
+        assert result.context["violations"]["ReferenceTime"]["indices"] == [5, 10]
+
+        # Non-monotonic CameraFrameTime
+        bad_cam = valid_metadata.copy()
+        bad_cam.iloc[7, bad_cam.columns.get_loc("CameraFrameTime")] = bad_cam["CameraFrameTime"].iloc[6]
+        result = CameraTestSuite(
+            MockCamera(data=MockCameraData(metadata=bad_cam))
+        ).test_timestamps_strictly_increasing()
+        assert result.status == Status.FAILED
+        violations = result.context["violations"]
+        assert set(violations) == {"CameraFrameTime"}
+        assert violations["CameraFrameTime"]["count"] == 1
+        assert violations["CameraFrameTime"]["indices"] == [7]
 
     def test_check_dropped_frames(self, valid_metadata, dropped_frames_metadata, jittery_metadata):
         """Test test_check_dropped_frames method."""
@@ -318,3 +352,12 @@ class TestCameraTestSuite:
         result = suite.test_histogram_and_create_asset()
         assert result.status == Status.SKIPPED
         assert "No video data available" in result.message
+
+    @pytest.mark.parametrize("method", ["test_histogram_and_create_asset", "test_create_pixel_saturation_visualizer"])
+    def test_figures_built_without_pyplot(self, valid_metadata, method):
+        """Figures are plain Figure objects and are not registered with pyplot."""
+        suite = CameraTestSuite(MockCamera(data=MockCameraData(metadata=valid_metadata)))
+        plt.close("all")
+        result = getattr(suite, method)()
+        assert isinstance(result.context["asset"].asset, Figure)
+        assert plt.get_fignums() == []

@@ -7,6 +7,160 @@ from pathlib import Path
 from contraqctor.qc._context_extensions import ContextExportableObj
 
 
+def is_matplotlib_figure(obj: t.Any) -> bool:
+    """Check whether ``obj`` is a matplotlib ``Figure``.
+
+    Args:
+        obj: Object to check.
+
+    Returns:
+        bool: True if ``obj`` is a matplotlib Figure (False if matplotlib is unavailable).
+    """
+    try:
+        import matplotlib.figure
+
+        return isinstance(obj, matplotlib.figure.Figure)
+    except ImportError:
+        return False
+
+
+def is_pil_image(obj: t.Any) -> bool:
+    """Check whether ``obj`` is a PIL ``Image``.
+
+    Args:
+        obj: Object to check.
+
+    Returns:
+        bool: True if ``obj`` is a PIL Image (False if PIL is unavailable).
+    """
+    try:
+        from PIL import Image
+
+        return isinstance(obj, Image.Image)
+    except ImportError:
+        return False
+
+
+def is_numpy_image(obj: t.Any) -> bool:
+    """Check whether ``obj`` is a numpy array shaped like an image.
+
+    Valid image arrays are 2D (grayscale) or 3D with 3 or 4 channels (RGB/RGBA).
+
+    Args:
+        obj: Object to check.
+
+    Returns:
+        bool: True if ``obj`` is an image-shaped numpy array.
+    """
+    try:
+        import numpy as np
+    except ImportError:
+        return False
+    if not isinstance(obj, np.ndarray):
+        return False
+    return obj.ndim == 2 or (obj.ndim == 3 and obj.shape[2] in (3, 4))
+
+
+def normalize_image_array(obj: t.Any) -> t.Any:
+    """Normalize an image array to ``uint8``.
+
+    Non-``uint8`` arrays whose maximum is at most 1.0 are scaled by 255; others are cast.
+
+    Args:
+        obj: Numpy array representing an image.
+
+    Returns:
+        The array as ``uint8``.
+    """
+    import numpy as np
+
+    if obj.dtype != np.uint8:
+        if obj.max() <= 1.0:
+            return (obj * 255).astype(np.uint8)
+        else:
+            return obj.astype(np.uint8)
+    return obj
+
+
+def numpy_to_pil(obj: t.Any) -> t.Any:
+    """Convert an image-shaped numpy array to a PIL Image.
+
+    Args:
+        obj: Numpy array representing an image (HxW, HxWx3 or HxWx4).
+
+    Returns:
+        PIL.Image.Image: Grayscale, RGB or RGBA image.
+
+    Raises:
+        ValueError: If the array shape is not an image shape.
+    """
+    from PIL import Image
+
+    obj = normalize_image_array(obj)
+
+    if obj.ndim == 2:
+        return Image.fromarray(obj, mode="L")
+    elif obj.ndim == 3 and obj.shape[2] == 3:
+        return Image.fromarray(obj, mode="RGB")
+    elif obj.ndim == 3 and obj.shape[2] == 4:
+        return Image.fromarray(obj, mode="RGBA")
+    else:
+        raise ValueError(f"Unexpected array shape: {obj.shape}")
+
+
+def figure_to_png_bytes(obj: t.Any) -> bytes:
+    """Render a matplotlib Figure to PNG bytes.
+
+    Args:
+        obj: Matplotlib Figure object.
+
+    Returns:
+        bytes: PNG-encoded image.
+    """
+    buf = io.BytesIO()
+    obj.savefig(buf, format="png", bbox_inches="tight")
+    return buf.getvalue()
+
+
+def pil_to_png_bytes(obj: t.Any) -> bytes:
+    """Encode a PIL Image to PNG bytes.
+
+    Args:
+        obj: PIL Image object.
+
+    Returns:
+        bytes: PNG-encoded image.
+    """
+    buf = io.BytesIO()
+    obj.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def numpy_to_png_bytes(obj: t.Any) -> bytes:
+    """Encode an image-shaped numpy array to PNG bytes.
+
+    Args:
+        obj: Numpy array representing an image.
+
+    Returns:
+        bytes: PNG-encoded image.
+    """
+    return pil_to_png_bytes(numpy_to_pil(obj))
+
+
+def _png_data_uri(png: bytes) -> t.Dict[str, t.Any]:
+    """Wrap PNG bytes in the ``{"type": "image", "data": ...}`` dictionary used for embedding."""
+    return {"type": "image", "data": f"data:image/png;base64,{base64.b64encode(png).decode('utf-8')}"}
+
+
+def _write_png(png: bytes, output_dir: Path, filename: str) -> t.Dict[str, t.Any]:
+    """Write PNG bytes to ``output_dir/filename.png`` and return the file metadata dictionary."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / f"{filename}.png"
+    output_path.write_bytes(png)
+    return {"type": "image", "path": str(output_path)}
+
+
 class ITypeSerializer(t.Protocol):
     """Protocol defining the interface for type-specific serializers.
 
@@ -109,12 +263,7 @@ class MatplotlibFigureSerializer(TypeSerializer):
 
     def can_serialize(self, obj: t.Any) -> bool:
         """Check if object is a matplotlib Figure."""
-        try:
-            import matplotlib.figure
-
-            return isinstance(obj, matplotlib.figure.Figure)
-        except ImportError:
-            return False
+        return is_matplotlib_figure(obj)
 
     def serialize_as_bytes(self, obj: t.Any) -> t.Dict[str, t.Any]:
         """Serialize matplotlib Figure to base64-encoded PNG.
@@ -125,13 +274,7 @@ class MatplotlibFigureSerializer(TypeSerializer):
         Returns:
             Dict with 'type' and 'data' keys containing base64-encoded PNG.
         """
-        buf = io.BytesIO()
-        obj.savefig(buf, format="png", bbox_inches="tight")
-        buf.seek(0)
-        img_base64 = base64.b64encode(buf.read()).decode("utf-8")
-        buf.close()
-
-        return {"type": "image", "data": f"data:image/png;base64,{img_base64}"}
+        return _png_data_uri(figure_to_png_bytes(obj))
 
     def serialize_as_file(self, obj: t.Any, output_dir: Path, filename: str) -> t.Dict[str, t.Any]:
         """Serialize matplotlib Figure to a PNG file.
@@ -144,11 +287,7 @@ class MatplotlibFigureSerializer(TypeSerializer):
         Returns:
             Dict with 'type' and 'path' keys.
         """
-        output_dir.mkdir(parents=True, exist_ok=True)
-        output_path = output_dir / f"{filename}.png"
-        obj.savefig(output_path, format="png", bbox_inches="tight")
-
-        return {"type": "image", "path": str(output_path)}
+        return _write_png(figure_to_png_bytes(obj), output_dir, filename)
 
 
 class PILImageSerializer(TypeSerializer):
@@ -156,12 +295,7 @@ class PILImageSerializer(TypeSerializer):
 
     def can_serialize(self, obj: t.Any) -> bool:
         """Check if object is a PIL Image."""
-        try:
-            from PIL import Image
-
-            return isinstance(obj, Image.Image)
-        except ImportError:
-            return False
+        return is_pil_image(obj)
 
     def serialize_as_bytes(self, obj: t.Any) -> t.Dict[str, t.Any]:
         """Serialize PIL Image to base64-encoded PNG.
@@ -172,13 +306,7 @@ class PILImageSerializer(TypeSerializer):
         Returns:
             Dict with 'type' and 'data' keys containing base64-encoded PNG.
         """
-        buf = io.BytesIO()
-        obj.save(buf, format="PNG")
-        buf.seek(0)
-        img_base64 = base64.b64encode(buf.read()).decode("utf-8")
-        buf.close()
-
-        return {"type": "image", "data": f"data:image/png;base64,{img_base64}"}
+        return _png_data_uri(pil_to_png_bytes(obj))
 
     def serialize_as_file(self, obj: t.Any, output_dir: Path, filename: str) -> t.Dict[str, t.Any]:
         """Serialize PIL Image to a PNG file.
@@ -191,11 +319,7 @@ class PILImageSerializer(TypeSerializer):
         Returns:
             Dict with 'type' and 'path' keys.
         """
-        output_dir.mkdir(parents=True, exist_ok=True)
-        output_path = output_dir / f"{filename}.png"
-        obj.save(output_path, format="PNG")
-
-        return {"type": "image", "path": str(output_path)}
+        return _write_png(pil_to_png_bytes(obj), output_dir, filename)
 
 
 class NumpyArrayImageSerializer(TypeSerializer):
@@ -206,46 +330,15 @@ class NumpyArrayImageSerializer(TypeSerializer):
 
         Valid image arrays are 2D (grayscale) or 3D with 3 or 4 channels (RGB/RGBA).
         """
-        try:
-            import numpy as np
-
-            if not isinstance(obj, np.ndarray):
-                return False
-
-            if obj.ndim == 2:
-                return True
-            elif obj.ndim == 3 and obj.shape[2] in (3, 4):
-                return True
-
-            return False
-        except ImportError:
-            return False
+        return is_numpy_image(obj)
 
     def _normalize_array(self, obj: t.Any) -> t.Any:
         """Normalize array to uint8 range."""
-        import numpy as np
-
-        if obj.dtype != np.uint8:
-            if obj.max() <= 1.0:
-                return (obj * 255).astype(np.uint8)
-            else:
-                return obj.astype(np.uint8)
-        return obj
+        return normalize_image_array(obj)
 
     def _array_to_pil(self, obj: t.Any):
         """Convert numpy array to PIL Image."""
-        from PIL import Image
-
-        obj = self._normalize_array(obj)
-
-        if obj.ndim == 2:
-            return Image.fromarray(obj, mode="L")
-        elif obj.shape[2] == 3:
-            return Image.fromarray(obj, mode="RGB")
-        elif obj.shape[2] == 4:
-            return Image.fromarray(obj, mode="RGBA")
-        else:
-            raise ValueError(f"Unexpected array shape: {obj.shape}")
+        return numpy_to_pil(obj)
 
     def serialize_as_bytes(self, obj: t.Any) -> t.Dict[str, t.Any]:
         """Serialize numpy array to base64-encoded PNG using PIL.
@@ -256,15 +349,7 @@ class NumpyArrayImageSerializer(TypeSerializer):
         Returns:
             Dict with 'type' and 'data' keys containing base64-encoded PNG.
         """
-        img = self._array_to_pil(obj)
-
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        buf.seek(0)
-        img_base64 = base64.b64encode(buf.read()).decode("utf-8")
-        buf.close()
-
-        return {"type": "image", "data": f"data:image/png;base64,{img_base64}"}
+        return _png_data_uri(numpy_to_png_bytes(obj))
 
     def serialize_as_file(self, obj: t.Any, output_dir: Path, filename: str) -> t.Dict[str, t.Any]:
         """Serialize numpy array to a PNG file.
@@ -277,13 +362,7 @@ class NumpyArrayImageSerializer(TypeSerializer):
         Returns:
             Dict with 'type' and 'path' keys.
         """
-        img = self._array_to_pil(obj)
-
-        output_dir.mkdir(parents=True, exist_ok=True)
-        output_path = output_dir / f"{filename}.png"
-        img.save(output_path, format="PNG")
-
-        return {"type": "image", "path": str(output_path)}
+        return _write_png(numpy_to_png_bytes(obj), output_dir, filename)
 
 
 KNOWN_SERIALIZERS: t.List[TypeSerializer] = [

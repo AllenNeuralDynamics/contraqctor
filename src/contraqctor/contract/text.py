@@ -1,54 +1,30 @@
-from dataclasses import dataclass
+"""``Text``: a text file read as a single string."""
 
-from .base import DataStream, FilePathBaseParam
+from .base import Reader
+
+__all__ = ["Text"]
 
 
-@dataclass
-class TextParams(FilePathBaseParam):
-    """Parameters for text file processing.
-
-    Extends the base file path parameters with text encoding configuration.
+class Text(Reader[str]):
+    """A text file read as a single string.
 
     Attributes:
-        encoding: The character encoding to use when reading the text file. Defaults to UTF-8.
+        encoding: Character encoding of the file.
+
+    Examples:
+        ```python
+        readme = Text("README.md")
+        content = readme.data
+        ```
     """
 
     encoding: str = "UTF-8"
 
-
-class Text(DataStream[str, TextParams]):
-    """Text file data stream provider.
-
-    A data stream implementation for reading text files as a single string
-    with configurable character encoding.
-
-    Args:
-        DataStream: Base class for data stream providers.
-
-    Examples:
-        ```python
-        from contraqctor.contract.text import Text, TextParams
-
-        # Create and load a text stream
-        params = TextParams(path="README.md")
-        readme_stream = Text("readme", reader_params=params).load()
-
-        # Access the content
-        content = readme_stream.data
-        ```
-    """
-
-    @staticmethod
-    def _reader(params: TextParams) -> str:
-        """Read text file into a string.
-
-        Args:
-            params: Parameters for text file reading configuration.
+    def _read(self) -> str:
+        """Read the file into a string.
 
         Returns:
-            str: String containing the contents of the text file.
+            The contents of the file.
         """
-        with open(params.path, "r", encoding=params.encoding) as file:
+        with self.resolved_path.open("r", encoding=self.encoding) as file:
             return file.read()
-
-    make_params = TextParams

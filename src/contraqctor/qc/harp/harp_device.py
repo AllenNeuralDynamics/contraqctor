@@ -1,6 +1,7 @@
 import abc
 import typing as t
 
+import numpy as np
 import pandas as pd
 import semver
 from harp.device.core import ClockConfigurationFlags
@@ -27,8 +28,8 @@ class HarpDeviceTestSuite(Suite):
         from contraqctor.qc.base import Runner
 
         # Create HarpDevice streams
-        device = HarpDevice("behavior", reader_params=params).load()
-        commands = HarpDevice("behavior_commands", reader_params=command_params).load()
+        device = HarpDevice("behavior.harp").load()
+        commands = HarpDevice("HarpCommands/behavior.harp", name="behavior_commands").load()
 
         # Create and run test suite
         suite = HarpDeviceTestSuite(device, commands, min_core_version="1.2.0")
@@ -133,10 +134,14 @@ class HarpDeviceTestSuite(Suite):
 
     def test_request_response(self):
         """Check that each request to the device has a corresponding response"""
-        if self.harp_device_commands is None:
+        cmds = self.harp_device_commands
+        if cmds is None or cmds.is_absent or (cmds.optional and not cmds.exists()):
             return self.skip_test("No harp device commands provided")
 
-        op_ctr: pd.DataFrame = self.harp_device_commands["OperationControl"].data
+        op_ctr_reg = cmds["OperationControl"]
+        if op_ctr_reg.optional and not op_ctr_reg.exists():
+            return self.skip_test("No OperationControl command recorded")
+        op_ctr: pd.DataFrame = op_ctr_reg.data
         op_ctr = op_ctr[op_ctr["message_type"] == "Write"]
         op_ctr = op_ctr.index.values[0]
 
@@ -154,12 +159,14 @@ class HarpDeviceTestSuite(Suite):
                     replies = replies[replies.index >= op_ctr]
 
                     if len(requests) != len(replies):
+                        missed = self._find_unanswered_requests(requests.index.values, replies.index.values)
                         reg_error.append(
                             {
                                 "register": req_reg.name,
                                 "requests": len(requests),
                                 "responses": len(replies),
-                                "requests_timestamps": [f"{x:.6f}" for x in requests.index],
+                                "missed_count": len(missed),
+                                "missed_requests_timestamps": [f"{x:.6f}" for x in missed],
                             }
                         )
 
@@ -174,6 +181,24 @@ class HarpDeviceTestSuite(Suite):
                 "Request/Response check failed. Some requests do not have a corresponding response.",
                 context={"register_errors": reg_error},
             )
+
+    @staticmethod
+    def _find_unanswered_requests(requests: np.ndarray, replies: np.ndarray) -> list[float]:
+        """Return the timestamps of requests that have no matching reply.
+
+        Each reply is paired with the most recent still-unanswered request issued
+        at or before it. Requests left unpaired are considered missed.
+        """
+        events = sorted(
+            [(float(t), 0) for t in requests] + [(float(t), 1) for t in replies],
+        )
+        pending: list[float] = []
+        for ts, kind in events:
+            if kind == 0:
+                pending.append(ts)
+            elif pending:
+                pending.pop()
+        return pending
 
     def test_registers_are_monotonicity(self):
         """
@@ -298,9 +323,9 @@ class HarpHubTestSuite(Suite):
         from contraqctor.qc.base import Runner
 
         # Create HarpDevice streams
-        clock_gen = HarpDevice("clock_gen", reader_params=clock_params).load()
-        device1 = HarpDevice("device1", reader_params=params1).load()
-        device2 = HarpDevice("device2", reader_params=params2).load()
+        clock_gen = HarpDevice("ClockGenerator.harp").load()
+        device1 = HarpDevice("Behavior.harp").load()
+        device2 = HarpDevice("Treadmill.harp").load()
 
         # Create and run hub test suite
         suite = HarpHubTestSuite(clock_gen, [device1, device2])

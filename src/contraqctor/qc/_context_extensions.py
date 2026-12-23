@@ -17,14 +17,15 @@ class ContextExportableObj(t.Generic[TExportable]):
 
     Examples:
         ```python
-        import matplotlib.pyplot as plt
+        from matplotlib.figure import Figure
         from contraqctor.qc._context_extensions import ContextExportableObj
         from contraqctor.qc.base import Suite
 
         class VisualizationTestSuite(Suite):
             def test_create_plot(self):
                 # Create a matplotlib figure
-                fig, ax = plt.subplots()
+                fig = Figure()
+                ax = fig.subplots()
                 ax.plot([1, 2, 3], [4, 5, 6])
                 ax.set_title("Test Plot")
 
@@ -70,11 +71,12 @@ class ContextExportableObj(t.Generic[TExportable]):
 
         Examples:
             ```python
-            import matplotlib.pyplot as plt
+            from matplotlib.figure import Figure
             from contraqctor.qc._context_extensions import ContextExportableObj
 
             # Create a visualization
-            fig, ax = plt.subplots()
+            fig = Figure()
+            ax = fig.subplots()
             ax.plot([1, 2, 3], [4, 5, 6])
 
             # Create a context dictionary with the figure

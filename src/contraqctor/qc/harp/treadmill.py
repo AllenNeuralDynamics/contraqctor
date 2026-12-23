@@ -22,7 +22,7 @@ class HarpTreadmillTestSuite(HarpDeviceTypeTestSuite):
         from contraqctor.qc.base import Runner
 
         # Create and load the treadmill device
-        device = HarpDevice("treadmill", reader_params=params).load()
+        device = HarpDevice("Treadmill.harp").load()
 
         # Create the test suite with custom thresholds
         suite = HarpTreadmillTestSuite(device)
@@ -36,18 +36,29 @@ class HarpTreadmillTestSuite(HarpDeviceTypeTestSuite):
     _WHOAMI = 1402
 
     @override
-    def __init__(self, _harp_device: HarpDevice, *, adc_mid_tol_percent: float = 0.05, max_tick_jump: int = 410):
+    def __init__(
+        self,
+        _harp_device: HarpDevice,
+        *,
+        adc_mid_tol_percent: float = 0.05,
+        max_tick_jump: int = 410,
+        min_total_ticks: int = 200,
+    ):
         """Initialize the Treadmill test suite.
 
         Args:
             _harp_device: The Harp Treadmill device to test.
             adc_mid_tol_percent: Tolerance percentage for the median torque value to be around the midpoint of the expected ADC range. Default is 10%.
             max_tick_jump: Maximum allowed jump in encoder ticks between consecutive readings. Default is 410 ticks, which corresponds to 5% of a full revolution for an encoder with 8192 pulses per revolution (PPR).
+            min_total_ticks: Minimum total absolute encoder ticks the animal must accumulate over the
+                session for ``test_movement`` to pass. Default is 200 ticks. See ``test_movement``
+                for how this maps to distance.
         """
         super().__init__(_harp_device)
         self._harp_device = _harp_device
         self._adc_mid_tol_percent = adc_mid_tol_percent
         self._max_tick_jump = max_tick_jump
+        self._min_total_ticks = min_total_ticks
         self._data: pd.DataFrame
 
     @override
@@ -82,13 +93,7 @@ class HarpTreadmillTestSuite(HarpDeviceTypeTestSuite):
         """Tests the quality of the treadmill signal by calculating total distance and sudden jumps."""
         metrics = {}
 
-        d = self._data["encoder"].diff().dropna()
-        # apply two's complement wrap for signed 32-bit
-        mask = 0xFFFFFFFF
-        d = d.astype(np.int64) & mask  # force 32-bit space
-
-        # reinterpret as signed 32-bit
-        d = np.where(d >= 0x80000000, d - 0x100000000, d)
+        d = self._encoder_deltas()
         metrics["total_ticks"] = np.sum(d)
         metrics["max_jump"] = np.max(np.abs(d))
         if metrics["total_ticks"] == 0:
@@ -101,6 +106,45 @@ class HarpTreadmillTestSuite(HarpDeviceTypeTestSuite):
                 f"Maximum jump between consecutive encoder readings is {metrics['max_jump']} ticks (expected a maximum of {self._max_tick_jump}), which is unusually high and may indicate signal corruption or missed readings.",
             )
         return self.pass_test(metrics, "All encoder metrics are within expected limits.")
+
+    def _encoder_deltas(self) -> np.ndarray:
+        """Returns per-sample encoder tick deltas, unwrapping signed 32-bit overflow."""
+        d = self._data["encoder"].diff().dropna()
+        # apply two's complement wrap for signed 32-bit
+        d = d.astype(np.int64) & 0xFFFFFFFF  # force 32-bit space
+        # reinterpret as signed 32-bit
+        return np.where(d >= 0x80000000, d - 0x100000000, d)
+
+    def test_movement(self):
+        """Tests that the animal moved the treadmill by at least ``min_total_ticks`` encoder ticks.
+
+        Flags "dud" sessions where the animal barely moved. The check runs on raw encoder
+        ticks so it does not depend on wheel/encoder calibration. The metric is the total
+        absolute accumulated ticks (sum of ``|delta|``), so back-and-forth jitter in place
+        still counts; the net displacement is reported alongside for context.
+
+        Mapping to distance: ``distance = ticks * pi * wheel_diameter / encoder_ppr``. For a
+        typical rig with an 8192 PPR encoder and a ~15 cm diameter wheel this is roughly
+        175 ticks/cm, so the default of 200 ticks corresponds to ~1.1 cm of travel. Tune
+        ``min_total_ticks`` for other hardware, no calibration is required at QC time.
+        """
+        d = self._encoder_deltas()
+        metrics = {
+            "total_abs_ticks": int(np.sum(np.abs(d))),
+            "net_ticks": int(np.sum(d)),
+            "min_total_ticks": self._min_total_ticks,
+        }
+        if metrics["total_abs_ticks"] < self._min_total_ticks:
+            return self.fail_test(
+                metrics,
+                f"Animal barely moved: {metrics['total_abs_ticks']} total encoder ticks accumulated "
+                f"(minimum {self._min_total_ticks}).",
+            )
+        return self.pass_test(
+            metrics,
+            f"Animal moved {metrics['total_abs_ticks']} total encoder ticks "
+            f"(net {metrics['net_ticks']}, minimum {self._min_total_ticks}).",
+        )
 
     def test_torque_range(self):
         """Tests if the torque signal is within expected nominal ADC range (10-4000)"""

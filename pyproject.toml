@@ -22,15 +22,20 @@ dependencies = [
     'jinja2',
     'matplotlib',
     'numpy',
+    'packaging',
     'pandas',
     'pydantic',
     'pyyaml',
     'requests',
     'rich',
     'semver',
+    'typing_extensions',
     'scipy',
     "opencv-python",
 ]
+
+[project.optional-dependencies]
+cache = ["pyarrow>=15"]
 
 [project.urls]
 Documentation = "https://allenneuraldynamics.github.io/contraqctor/"
@@ -41,11 +46,10 @@ Changelog = "https://github.com/AllenNeuralDynamics/contraqctor/releases"
 
 [dependency-groups]
 
-dev = ['codespell', 'pytest', 'pytest-cov', 'pytest-env', 'ruff', 'interrogate']
+dev = ['codespell', 'pytest', 'pytest-cov', 'pytest-env', 'ruff', 'interrogate', 'pyright', 'pyarrow>=15', 'universal-pathlib>=0.3.11']
 
 docs = [
-    'mkdocs',
-    'mkdocs-material',
+    'zensical',
     'mkdocstrings[python]',
     'pymdown-extensions',
     'ruff',
@@ -65,7 +69,7 @@ mccabe = { max-complexity = 14 }
 pydocstyle = { convention = 'google' }
 
 [tool.codespell]
-skip = '.git,*.pdf,*.svg,./bonsai,*.bonsai,./docs/_build,uv.lock'
+skip = '.git,*.pdf,*.svg,./bonsai,*.bonsai,./docs/_build,./site,uv.lock'
 ignore-words-list = 'nd'
 
 [tool.pytest.ini_options]
@@ -90,3 +94,9 @@ exclude = [
     "examples",
     "site",
 ]
+
+[tool.pyright]
+include = ["tests/typing"]
+pythonVersion = "3.11"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportDeprecated = "error"

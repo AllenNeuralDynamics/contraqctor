@@ -6,6 +6,8 @@ import pandas as pd
 import pytest
 import semver
 
+from contraqctor.contract.base import optional
+from contraqctor.contract.harp import HarpDevice
 from contraqctor.qc.base import Status
 from contraqctor.qc.harp import HarpDeviceTestSuite, HarpHubTestSuite
 
@@ -18,6 +20,7 @@ class MockHarpRegister:
         self.name = name
         self._data = data
         self._has_data = has_data
+        self.optional = False
 
     @property
     def has_data(self):
@@ -55,6 +58,8 @@ class MockHarpDevice:
 
     def __init__(self, name="TestDevice", registers=None, whoami=1234):
         self.name = name
+        self.is_absent = False
+        self.optional = False
         self._registers = registers or {}
         self._create_default_registers()
         self.device_schema = MockDeviceReader(whoami=whoami).device
@@ -292,6 +297,55 @@ class TestHarpDeviceTestSuite:
         suite = HarpDeviceTestSuite(mock_harp_device, None)
         result = suite.test_request_response()
         assert result.status == Status.SKIPPED
+
+    def test_request_response_reports_only_missed_requests(self, mock_harp_device, mock_harp_device_commands):
+        """Failure context lists only the unanswered requests, not every request timestamp."""
+        suite = HarpDeviceTestSuite(mock_harp_device, mock_harp_device_commands)
+        # Requests at 1.0, 1.1, 1.2; replies only for the first and last.
+        test_reg_df = pd.DataFrame(
+            {"value": [1, 3], "message_type": ["Write", "Write"]},
+            index=pd.Index([1.05, 1.25], name="Seconds"),
+        )
+        mock_harp_device._registers["TestReg"] = MockHarpRegister("TestReg", test_reg_df)
+
+        result = suite.test_request_response()
+        assert result.status == Status.FAILED
+        (error,) = [e for e in result.context["register_errors"] if e["register"] == "TestReg"]
+        assert error["missed_count"] == 1
+        assert error["missed_requests_timestamps"] == ["1.100000"]
+        assert "requests_timestamps" not in error
+
+    def test_request_response_skips_absent_commands(self, mock_harp_device, tmp_path):
+        """An absent optional commands device takes the same skip path as None."""
+        commands = optional(HarpDevice(tmp_path / "missing.harp")).load()
+        assert commands.is_absent
+
+        suite = HarpDeviceTestSuite(mock_harp_device, commands)
+        result = suite.test_request_response()
+        expected = HarpDeviceTestSuite(mock_harp_device, None).test_request_response()
+        assert result.status == Status.SKIPPED
+        assert result.message == expected.message
+
+    def test_request_response_skips_missing_operation_control(self, mock_harp_device, tmp_path):
+        """A commands device whose registers are optional skips when OperationControl was never written."""
+        folder = tmp_path / "Dev.harp"
+        folder.mkdir()
+        (folder / "device.yml").write_text(
+            "device: Dev\nwhoAmI: 1234\nfirmwareVersion: '1.0'\nhardwareTargets: '1.0'\nregisters: {}\n"
+        )
+        commands = optional(HarpDevice(folder), include_children=True).load()
+        assert not commands["OperationControl"].exists()
+
+        result = HarpDeviceTestSuite(mock_harp_device, commands).test_request_response()
+        assert result.status == Status.SKIPPED
+
+    def test_request_response_skips_unloaded_missing_optional_commands(self, mock_harp_device, tmp_path):
+        """A missing optional commands device skips even when it was never loaded."""
+        commands = optional(HarpDevice(tmp_path / "missing.harp"))
+        assert not commands.is_absent
+
+        suite = HarpDeviceTestSuite(mock_harp_device, commands)
+        assert suite.test_request_response().status == Status.SKIPPED
 
     def test_registers_are_monotonicity(self, mock_harp_device):
         """Test test_registers_are_monotonicity method."""

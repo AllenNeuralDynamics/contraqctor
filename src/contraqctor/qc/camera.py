@@ -1,9 +1,9 @@
 import typing as t
 
 import cv2
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.figure import Figure
 
 from ..contract.camera import Camera
 from ._context_extensions import ContextExportableObj
@@ -28,13 +28,12 @@ class CameraTestSuite(Suite):
 
     Examples:
         ```python
-        from contraqctor.contract.camera import Camera, CameraParams
+        from contraqctor.contract.camera import Camera
         from contraqctor.qc.camera import CameraTestSuite
         from contraqctor.qc.base import Runner
 
         # Create and load a camera data stream
-        params = CameraParams(path="recordings/session1/")
-        camera_stream = Camera("front_camera", reader_params=params).load()
+        camera_stream = Camera("recordings/camera1", name="front_camera").load()
 
         # Create test suite with validation parameters
         suite = CameraTestSuite(
@@ -120,6 +119,40 @@ class CameraTestSuite(Suite):
             )
         return self.pass_test(None, "No dropped frames detected in metadata.")
 
+    def test_timestamps_strictly_increasing(self):
+        """
+        Check that both the metadata index (ReferenceTime) and CameraFrameTime are strictly monotonically increasing.
+        """
+        metadata = self.data_stream.data.metadata
+        series = {
+            "ReferenceTime": np.asarray(metadata.index.values),
+            "CameraFrameTime": np.asarray(metadata["CameraFrameTime"].values),
+        }
+        max_reported = 5
+        violations: dict[str, dict[str, t.Any]] = {}
+        for name, values in series.items():
+            # Index i is offending if values[i] <= values[i - 1]
+            offending = np.flatnonzero(np.diff(values) <= 0) + 1
+            if offending.size > 0:
+                violations[name] = {
+                    "count": int(offending.size),
+                    "indices": [int(i) for i in offending[:max_reported]],
+                    "timestamps": [(values[i - 1].item(), values[i].item()) for i in offending[:max_reported]],
+                }
+
+        if violations:
+            details = "; ".join(
+                f"{name}: {v['count']} non-increasing sample(s), first at positions {v['indices']} "
+                f"(previous, current) = {v['timestamps']}"
+                for name, v in violations.items()
+            )
+            return self.fail_test(
+                None,
+                f"Timestamps are not strictly increasing. {details}",
+                context={"violations": violations},
+            )
+        return self.pass_test(None, "ReferenceTime and CameraFrameTime are strictly increasing.")
+
     def test_match_expected_fps(self):
         """
         Check if the frames per second (FPS) of the video metadata matches the expected FPS."""
@@ -204,7 +237,8 @@ class CameraTestSuite(Suite):
                 return self.fail_test(None, "Failed to read a frame from the video")
             max_d = 2 ** (frame.dtype.itemsize * 8)
 
-            fig, ax = plt.subplots(2, frame.shape[2], figsize=(15, 7))
+            fig = Figure(figsize=(15, 7))
+            ax = fig.subplots(2, frame.shape[2])
 
             for channel in range(frame.shape[2]):
                 hist = cv2.calcHist([frame], [channel], None, [max_d], [0, max_d])
@@ -239,7 +273,8 @@ class CameraTestSuite(Suite):
 
             lower_bound, upper_bound = self.saturation_bounds
 
-            fig, ax = plt.subplots(1, frame.shape[2], figsize=(15, 5))
+            fig = Figure(figsize=(15, 5))
+            ax = fig.subplots(1, frame.shape[2])
 
             for channel in range(frame.shape[2]):
                 channel_data = frame[:, :, channel]

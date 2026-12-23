@@ -1,38 +1,42 @@
-from contract import my_dataset
+from contract import MyDataset
 
 import contraqctor.qc as qc
-from contraqctor.contract.csv import Csv
-from contraqctor.contract.harp import HarpDevice
 
-harp_behavior: HarpDevice = my_dataset["Behavior"]["HarpBehavior"]
-harp_sniff_detector: HarpDevice = my_dataset["Behavior"]["HarpSniffDetector"]
-harp_behavior.load_all()
-harp_sniff_detector.load_all()
+my_dataset = MyDataset(r"path_to_data")
+behavior = my_dataset.behavior
 
-clock_generator: HarpDevice = my_dataset["Behavior"]["HarpClockGenerator"]
-clock_generator.load_all()
-clock_generator_commands: HarpDevice = my_dataset["Behavior"]["HarpCommands"]["HarpClockGenerator"]
-err = clock_generator_commands.load_all()
+harp_behavior = behavior.harp_behavior
+harp_sniff_detector = behavior.harp_sniff_detector
+clock_generator = behavior.harp_clock_generator
+harp_behavior_commands = behavior.harp_commands.harp_behavior
+harp_sniff_detector_commands = behavior.harp_commands.harp_sniff_detector
+clock_generator_commands = behavior.harp_commands.harp_clock_generator
+is_stopped = behavior.is_stopped
+camera_test = my_dataset.behavior_videos
 
-harp_behavior_commands: HarpDevice = my_dataset["Behavior"]["HarpCommands"]["HarpBehavior"]
-harp_sniff_detector_commands: HarpDevice = my_dataset["Behavior"]["HarpCommands"]["HarpSniffDetector"]
+# Load everything once; absent optional streams are not errors.
+my_dataset.load_all()
+errors = my_dataset.collect_errors()
 
-is_stopped: Csv = my_dataset["Behavior"]["IsStopped"]
-is_stopped.load_all()
-harp_behavior_commands.load_all()
-err3 = harp_sniff_detector_commands.load_all()
-
-camera_test = my_dataset["BehaviorVideos"]
-err2 = camera_test.load_all()
+# Streams that are expected to be absent can be listed with walk().
+absent = [s.resolved_name for s in my_dataset.walk() if s.is_absent]
+print(f"Absent optional streams: {absent}")
 
 with qc.elevated_skips(False):
     runner = qc.Runner()
     runner.add_suite(qc.harp.HarpDeviceTestSuite(harp_behavior, harp_behavior_commands))
-    runner.add_suite(qc.harp.HarpDeviceTestSuite(harp_sniff_detector, harp_sniff_detector_commands))
+    if harp_sniff_detector.exists():  # optional device
+        runner.add_suite(qc.harp.HarpDeviceTestSuite(harp_sniff_detector, harp_sniff_detector_commands))
     runner.add_suite(qc.harp.HarpDeviceTestSuite(clock_generator, clock_generator_commands))
     runner.add_suite(qc.csv.CsvTestSuite(is_stopped))
-    runner.add_suite(qc.harp.HarpHubTestSuite(clock_generator, [harp_behavior, harp_sniff_detector]))
-    runner.add_suite(qc.harp.HarpSniffDetectorTestSuite(harp_sniff_detector))
-    runner.add_suite(qc.camera.CameraTestSuite(camera_test["FaceCamera"]))
-    runner.add_suite(qc.contract.ContractTestSuite(err + err2 + err3, exclude=[s for s, _ in err]))
+    hub_devices = [harp_behavior] + ([harp_sniff_detector] if harp_sniff_detector.exists() else [])
+    runner.add_suite(qc.harp.HarpHubTestSuite(clock_generator, hub_devices))
+    if harp_sniff_detector.exists():
+        runner.add_suite(qc.harp.HarpSniffDetectorTestSuite(harp_sniff_detector))
+    runner.add_suite(qc.camera.CameraTestSuite(camera_test.face_camera))
+    runner.add_suite(
+        qc.contract.ContractTestSuite(
+            errors, exclude=[e.data_stream for e in errors if e.data_stream is clock_generator_commands]
+        )
+    )
     results = runner.run_all_with_progress(render_context=False)

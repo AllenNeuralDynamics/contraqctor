@@ -1,9 +1,11 @@
 import enum
 from unittest.mock import Mock
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib.figure import Figure
 
 from contraqctor.qc.base import Status
 from contraqctor.qc.harp.lickety_split import HarpLicketySplitTestSuite
@@ -42,7 +44,7 @@ class MockHarpDevice:
             registers={"WhoAmI": {}, "LickState": {}, "TimestampSeconds": {}},
         )
         lick_channels = enum.IntFlag("LickChannels", {"CHANNEL0": 0x1, "CHANNEL1": 0x2})
-        self.dataset_reader = Mock(device_module=Mock(LickChannels=lick_channels))
+        self.device_module = Mock(LickChannels=lick_channels)
 
     def _create_default_registers(self):
         if not self._registers:
@@ -172,3 +174,13 @@ class TestHarpLicketySplitTestSuite:
         assert result.status == Status.FAILED
         assert result.message is not None
         assert result.context is not None
+
+    @pytest.mark.parametrize("method", ["test_refractory_period_violations", "test_lick_duration"])
+    def test_figures_built_without_pyplot(self, mock_lickety_split_device, method):
+        """Figures are plain Figure objects and are not registered with pyplot."""
+        suite = HarpLicketySplitTestSuite(mock_lickety_split_device)
+        suite.setup_suite()
+        plt.close("all")
+        result = getattr(suite, method)()
+        assert isinstance(result.context["asset"].asset, Figure)
+        assert plt.get_fignums() == []

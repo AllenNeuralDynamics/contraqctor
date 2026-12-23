@@ -2,9 +2,11 @@
 
 from unittest.mock import Mock
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib.figure import Figure
 
 from contraqctor.qc.base import Status
 from contraqctor.qc.harp.environment_sensor import HarpEnvironmentSensorTestSuite
@@ -186,3 +188,15 @@ class TestHarpEnvironmentSensorTestSuite:
         suite.setup_suite()
         result = suite.test_humidity_within_expected_limits()
         assert result.status == Status.WARNING
+
+    @pytest.mark.parametrize(
+        "method", ["test_temperature_within_expected_limits", "test_humidity_within_expected_limits"]
+    )
+    def test_figures_built_without_pyplot(self, mock_env_sensor_device, method):
+        """Figures are plain Figure objects and are not registered with pyplot."""
+        suite = HarpEnvironmentSensorTestSuite(mock_env_sensor_device)
+        suite.setup_suite()
+        plt.close("all")
+        result = getattr(suite, method)()
+        assert isinstance(result.context["asset"].asset, Figure)
+        assert plt.get_fignums() == []

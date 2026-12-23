@@ -1,7 +1,5 @@
 """Tests for the QC CSV module."""
 
-from unittest.mock import Mock
-
 import pandas as pd
 import pytest
 
@@ -15,7 +13,10 @@ class MockCsvStream:
     def __init__(self, data=None, has_data=True, strict_header=True):
         self._data = data
         self._has_data = has_data
-        self.reader_params = Mock(strict_header=strict_header, path="mock/path.csv", delimiter=",", index=None)
+        self.strict_header = strict_header
+        self.path = "mock/path.csv"
+        self.delimiter = ","
+        self.index = None
 
     @property
     def has_data(self):

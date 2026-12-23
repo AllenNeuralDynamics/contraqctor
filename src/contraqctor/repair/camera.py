@@ -84,9 +84,10 @@ def repair_camera(camera: Camera, min_jump_s: float = 0.5) -> CameraData:
 
     Examples:
         ```python
+        from contraqctor.contract.camera import Camera
         from contraqctor.repair.camera import repair_camera
 
-        camera_data = repair_camera(dataset["Behavior"]["SideCamera"])
+        camera_data = repair_camera(Camera("behavior-videos/SideCamera").load())
         ```
     """
     return dataclasses.replace(camera.data, metadata=repair_reference_time(camera.data.metadata, min_jump_s))

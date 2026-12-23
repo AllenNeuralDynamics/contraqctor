@@ -1,136 +1,75 @@
-import dataclasses
+"""``MapFromPaths``: a collection of streams discovered by globbing a folder."""
+
 import os
-from pathlib import Path
-from typing import Any, Callable, Generic, List, Optional, Type, TypeVar
+from typing import Any, Callable, Sequence, cast
 
-from .. import _typing
-from .base import DataStream, DataStreamCollectionBase
+from .base import DataStream, StreamPath
+from .collection import DynamicCollection, TStream
 
-_TDataStream = TypeVar("_TDataStream", bound=DataStream[Any, _typing.TReaderParams])
+__all__ = ["MapFromPaths"]
 
 
-@dataclasses.dataclass
-class MapFromPathsParams(Generic[_TDataStream]):
-    """Parameters for creating multiple data streams from file paths.
+class MapFromPaths(DynamicCollection[TStream]):
+    """One stream per file (or folder) matching ``include`` and not ``exclude``, under ``path``.
 
-    Defines parameters for locating files and creating data streams for each one.
+    Each match becomes ``factory(match relative to the folder)``, named after the match's stem,
+    in stem order. A folder that does not exist is a load error (absence, if the collection is
+    optional); a folder with no matches is an empty collection.
 
     Attributes:
-        paths: List of directory paths to search for files.
-        include_glob_pattern: List of glob patterns to match files to include.
-        inner_data_stream: Type of DataStream to create for each matched file.
-        inner_param_factory: Function that creates reader params from file paths.
-        as_collection: Whether to return results as a collection. Defaults to True.
-        exclude_glob_pattern: List of glob patterns for files to exclude.
-        inner_descriptions: Dictionary mapping file stems to descriptions for streams.
-
-    """
-
-    paths: List[os.PathLike]
-    include_glob_pattern: List[str]
-    inner_data_stream: Type[_TDataStream]
-    inner_param_factory: Callable[[str], _typing.TReaderParams]
-    as_collection: bool = True
-    exclude_glob_pattern: List[str] = dataclasses.field(default_factory=list)
-    inner_descriptions: dict[str, Optional[str]] = dataclasses.field(default_factory=dict)
-
-    def __post_init__(self):
-        """Validate and normalize the paths parameter after initialization.
-
-        Ensures paths is a list and validates that at least one path is provided.
-
-        Raises:
-            ValueError: If no paths are provided.
-        """
-        if isinstance(self.paths, (str, os.PathLike)):
-            self.paths = [self.paths]
-        if len(self.paths) == 0:
-            raise ValueError("At least one path must be provided.")
-
-
-class MapFromPaths(DataStreamCollectionBase[_TDataStream, MapFromPathsParams]):
-    """File path mapper data stream provider.
-
-    A data stream implementation for creating multiple child data streams
-    by searching for files matching glob patterns and creating a stream for each.
-
-    Args:
-        DataStreamCollectionBase: Base class for data stream collection providers.
+        factory: Builds a stream from a path relative to this collection.
+        include: Glob patterns of the matches. Stored as a tuple.
+        exclude: Patterns (``PurePath.match``) removed from the matches. Stored as a tuple.
 
     Examples:
         ```python
-        from contraqctor.contract import mux, text
+        class VrForaging(Dataset):
+            behavior_videos = MapFromPaths("behavior-videos", factory=Camera)
 
-        # Define a factory function for TextParams
-        def create_text_params(file_path):
-            return text.TextParams(path=file_path)
-
-        # Create and load a text file collection
-        params = mux.MapFromPathsParams(
-            paths=["documents/"],
-            include_glob_pattern=["*.txt"],
-            inner_data_stream=text.Text,
-            inner_param_factory=create_text_params
-        )
-
-        docs = mux.MapFromPaths("documents", reader_params=params).load()
-        readme = docs["readme"].data
+        ds = VrForaging("session")
+        for camera in ds.behavior_videos:
+            camera.data.metadata
+        ds.behavior_videos.face_camera
         ```
     """
 
-    make_params = MapFromPathsParams
+    factory: Callable[[os.PathLike[str]], TStream]
+    include: Sequence[str] = ("*",)
+    exclude: Sequence[str] = ()
 
-    @staticmethod
-    def _reader(params: MapFromPathsParams[_TDataStream]) -> List[_TDataStream]:
-        """Create data streams for files matching the specified patterns.
+    def __post_init__(self) -> None:
+        """Store ``include`` and ``exclude`` as tuples (a single string is one pattern)."""
+        self.include = (self.include,) if isinstance(self.include, str) else tuple(self.include)
+        self.exclude = (self.exclude,) if isinstance(self.exclude, str) else tuple(self.exclude)
 
-        Args:
-            params: Parameters for file path mapping configuration.
+    def _read(self) -> list[TStream]:
+        """Glob the folder and build one stream per match.
 
         Returns:
-            List[_TDataStream]: List of data stream objects, one per matched file.
+            The streams, sorted by stem.
 
         Raises:
-            ValueError: If duplicate file stems (names without extensions) are found.
-
-        Examples:
-            ```python
-            from contraqctor.contract import mux, csv
-
-            def make_csv_params(file_path):
-                return csv.CsvParams(path=file_path)
-
-            params = mux.MapFromPathsParams(
-                paths=["data/sensors/"],
-                include_glob_pattern=["*.csv"],
-                inner_data_stream=csv.Csv,
-                inner_param_factory=make_csv_params
-            )
-
-            # Get streams directly
-            streams = mux.MapFromPaths._reader(params)
-            ```
+            FileNotFoundError: If the folder does not exist.
+            ValueError: If two matches have the same stem.
         """
-        _hits: List[Path] = []
-
-        for p in params.paths:
-            for pattern in params.include_glob_pattern:
-                _hits.extend(list(Path(p).glob(pattern)))
-            for pattern in params.exclude_glob_pattern:
-                _hits = [f for f in _hits if not f.match(pattern)]
-            _hits = list(set(_hits))
-
-        if len(list(set([f.stem for f in _hits]))) != len(_hits):
-            raise ValueError(f"Duplicate stems found in glob pattern: {params.include_glob_pattern}.")
-
-        _out: List[_TDataStream] = []
-        _descriptions = params.inner_descriptions
-        for f in _hits:
-            _out.append(
-                params.inner_data_stream(
-                    name=f.stem,
-                    description=_descriptions.get(f.stem, None),
-                    reader_params=params.inner_param_factory(f),
+        base = self.resolved_path
+        if not base.exists():
+            raise FileNotFoundError(f"Folder of stream '{self.resolved_name}' does not exist: {base}")
+        hits: dict[StreamPath, None] = {}
+        for pattern in self.include:
+            for hit in base.glob(pattern):
+                if not any(hit.match(excluded) for excluded in self.exclude):
+                    hits[hit] = None
+        by_stem: dict[str, StreamPath] = {}
+        for hit in hits:
+            if hit.stem in by_stem:
+                raise ValueError(
+                    f"Stream '{self.resolved_name}': '{by_stem[hit.stem]}' and '{hit}' have the same stem '{hit.stem}'."
                 )
-            )
-        return _out
+            by_stem[hit.stem] = hit
+        children: list[TStream] = []
+        for stem in sorted(by_stem):
+            child = self.factory(by_stem[stem].relative_to(base))
+            object.__setattr__(cast(DataStream[Any], child), "_default_name", stem)
+            children.append(child)
+        return children

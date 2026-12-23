@@ -1,6 +1,7 @@
 import abc
 import contextvars
 import dataclasses
+import fnmatch
 import functools
 import inspect
 import itertools
@@ -15,6 +16,7 @@ from rich.console import Console
 
 if t.TYPE_CHECKING:
     from contraqctor.qc.reporters import Reporter
+    from contraqctor.qc.results import MetricSpec
 
 _elevate_skippable = contextvars.ContextVar("elevate_skippable", default=False)
 _elevate_warning = contextvars.ContextVar("elevate_warning", default=False)
@@ -210,6 +212,12 @@ class Result(t.Generic[TResult]):
         traceback: Optional traceback string if an exception occurred.
         test_reference: Optional reference to the test function.
         suite_reference: Optional reference to the suite that ran this test.
+        metrics: Optional scalar values the test measured, by name. They take
+            precedence over metrics inferred from ``result``.
+        tables: Optional tables (lists of row dictionaries) the test produced,
+            by name. They take precedence over inferred tables.
+        metric_specs: Optional units and expected ranges of the metrics, by
+            metric name.
     """
 
     status: Status
@@ -223,6 +231,9 @@ class Result(t.Generic[TResult]):
     traceback: t.Optional[str] = dataclasses.field(default=None, repr=False)
     test_reference: t.Optional[ITest] = dataclasses.field(default=None, repr=False)
     suite_reference: t.Optional["Suite"] = dataclasses.field(default=None, repr=False)
+    metrics: t.Optional[t.Dict[str, t.Any]] = dataclasses.field(default=None, repr=False)
+    tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = dataclasses.field(default=None, repr=False)
+    metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = dataclasses.field(default=None, repr=False)
 
 
 def implicit_pass(func: t.Callable[..., t.Any]) -> t.Callable[..., Result]:
@@ -283,6 +294,11 @@ def implicit_pass(func: t.Callable[..., t.Any]) -> t.Callable[..., Result]:
             )
 
     return wrapper
+
+
+def _matches_any(name: str, patterns: t.Iterable[str]) -> bool:
+    """Return True if ``name`` matches any of the given fnmatch patterns."""
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
 
 
 class Suite(abc.ABC):
@@ -347,14 +363,23 @@ class Suite(abc.ABC):
         ```
     """
 
+    disabled_tests: t.ClassVar[t.Collection[str]] = ()
+    """Names or :mod:`fnmatch` patterns of tests to deselect.
+
+    Deselected tests are not collected by :meth:`get_tests`, so they are never run
+    and do not appear in results (like pytest's ``--deselect``/``-k``). Can be set on
+    a subclass or overridden per instance.
+    """
+
     def get_tests(self) -> t.Generator[ITest, None, None]:
-        """Find all methods starting with 'test'.
+        """Find all methods starting with 'test', excluding :attr:`disabled_tests`.
 
         Yields:
             ITest: Test methods found in the suite.
         """
+        disabled = tuple(self.disabled_tests)
         for name, method in inspect.getmembers(self, predicate=inspect.ismethod):
-            if name.startswith("test"):
+            if name.startswith("test") and not _matches_any(name, disabled):
                 yield method
 
     @property
@@ -400,7 +425,13 @@ class Suite(abc.ABC):
         return calling_func_name, description
 
     @t.overload
-    def pass_test(self) -> Result:
+    def pass_test(
+        self,
+        *,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
+    ) -> Result:
         """Create a passing test result with no result value.
 
         Returns:
@@ -409,7 +440,14 @@ class Suite(abc.ABC):
         ...
 
     @t.overload
-    def pass_test(self, result: t.Any) -> Result:
+    def pass_test(
+        self,
+        result: t.Any,
+        *,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
+    ) -> Result:
         """Create a passing test result with a result value.
 
         Args:
@@ -421,7 +459,15 @@ class Suite(abc.ABC):
         ...
 
     @t.overload
-    def pass_test(self, result: t.Any, message: str) -> Result:
+    def pass_test(
+        self,
+        result: t.Any,
+        message: str,
+        *,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
+    ) -> Result:
         """Create a passing test result with a result value and message.
 
         Args:
@@ -434,7 +480,15 @@ class Suite(abc.ABC):
         ...
 
     @t.overload
-    def pass_test(self, result: t.Any, *, context: t.Any) -> Result:
+    def pass_test(
+        self,
+        result: t.Any,
+        *,
+        context: t.Any,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
+    ) -> Result:
         """Create a passing test result with a result value and context data.
 
         Args:
@@ -447,7 +501,16 @@ class Suite(abc.ABC):
         ...
 
     @t.overload
-    def pass_test(self, result: t.Any, message: str, *, context: t.Any) -> Result:
+    def pass_test(
+        self,
+        result: t.Any,
+        message: str,
+        *,
+        context: t.Any,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
+    ) -> Result:
         """Create a passing test result with a result value, message, and context data.
 
         Args:
@@ -461,7 +524,14 @@ class Suite(abc.ABC):
         ...
 
     def pass_test(
-        self, result: t.Any = None, message: t.Optional[str] = None, *, context: t.Optional[t.Any] = None
+        self,
+        result: t.Any = None,
+        message: t.Optional[str] = None,
+        *,
+        context: t.Optional[t.Any] = None,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
     ) -> Result:
         """Create a passing test result.
 
@@ -469,6 +539,9 @@ class Suite(abc.ABC):
             result: The value to include in the test result.
             message: Optional message describing why the test passed.
             context: Optional contextual data for the test result.
+            metrics: Optional scalar values the test measured, by name.
+            tables: Optional tables (lists of row dictionaries) the test produced, by name.
+            metric_specs: Optional units and expected ranges of the metrics, by name.
 
         Returns:
             Result: A Result object with PASSED status.
@@ -483,10 +556,19 @@ class Suite(abc.ABC):
             message=message,
             context=context,
             description=description,
+            metrics=metrics,
+            tables=tables,
+            metric_specs=metric_specs,
         )
 
     @t.overload
-    def warn_test(self) -> Result:
+    def warn_test(
+        self,
+        *,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
+    ) -> Result:
         """Create a warning test result with no result value.
 
         Returns:
@@ -496,7 +578,14 @@ class Suite(abc.ABC):
         ...
 
     @t.overload
-    def warn_test(self, result: t.Any) -> Result:
+    def warn_test(
+        self,
+        result: t.Any,
+        *,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
+    ) -> Result:
         """Create a warning test result with a result value.
 
         Args:
@@ -509,7 +598,15 @@ class Suite(abc.ABC):
         ...
 
     @t.overload
-    def warn_test(self, result: t.Any, message: str) -> Result:
+    def warn_test(
+        self,
+        result: t.Any,
+        message: str,
+        *,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
+    ) -> Result:
         """Create a warning test result with a result value and message.
 
         Args:
@@ -523,7 +620,15 @@ class Suite(abc.ABC):
         ...
 
     @t.overload
-    def warn_test(self, result: t.Any, *, context: t.Any) -> Result:
+    def warn_test(
+        self,
+        result: t.Any,
+        *,
+        context: t.Any,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
+    ) -> Result:
         """Create a warning test result with a result value and context data.
 
         Args:
@@ -537,7 +642,16 @@ class Suite(abc.ABC):
         ...
 
     @t.overload
-    def warn_test(self, result: t.Any, message: str, *, context: t.Any) -> Result:
+    def warn_test(
+        self,
+        result: t.Any,
+        message: str,
+        *,
+        context: t.Any,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
+    ) -> Result:
         """Create a warning test result with a result value, message, and context data.
 
         Args:
@@ -552,7 +666,14 @@ class Suite(abc.ABC):
         ...
 
     def warn_test(
-        self, result: t.Any = None, message: t.Optional[str] = None, *, context: t.Optional[t.Any] = None
+        self,
+        result: t.Any = None,
+        message: t.Optional[str] = None,
+        *,
+        context: t.Optional[t.Any] = None,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
     ) -> Result:
         """Create a warning test result.
 
@@ -562,6 +683,9 @@ class Suite(abc.ABC):
             result: The value to include in the test result.
             message: Optional message describing the warning.
             context: Optional contextual data for the test result.
+            metrics: Optional scalar values the test measured, by name.
+            tables: Optional tables (lists of row dictionaries) the test produced, by name.
+            metric_specs: Optional units and expected ranges of the metrics, by name.
 
         Returns:
             Result: A Result object with WARNING or FAILED status.
@@ -576,10 +700,19 @@ class Suite(abc.ABC):
             message=message,
             context=context,
             description=description,
+            metrics=metrics,
+            tables=tables,
+            metric_specs=metric_specs,
         )
 
     @t.overload
-    def fail_test(self) -> Result:
+    def fail_test(
+        self,
+        *,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
+    ) -> Result:
         """Create a failing test result with no result value.
 
         Returns:
@@ -588,7 +721,14 @@ class Suite(abc.ABC):
         ...
 
     @t.overload
-    def fail_test(self, result: t.Any) -> Result:
+    def fail_test(
+        self,
+        result: t.Any,
+        *,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
+    ) -> Result:
         """Create a failing test result with a result value.
 
         Args:
@@ -600,7 +740,15 @@ class Suite(abc.ABC):
         ...
 
     @t.overload
-    def fail_test(self, result: t.Any, message: str) -> Result:
+    def fail_test(
+        self,
+        result: t.Any,
+        message: str,
+        *,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
+    ) -> Result:
         """Create a failing test result with a result value and message.
 
         Args:
@@ -613,7 +761,16 @@ class Suite(abc.ABC):
         ...
 
     @t.overload
-    def fail_test(self, result: t.Any, message: str, *, context: t.Any) -> Result:
+    def fail_test(
+        self,
+        result: t.Any,
+        message: str,
+        *,
+        context: t.Any,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
+    ) -> Result:
         """Create a failing test result with a result value, message, and context data.
 
         Args:
@@ -627,7 +784,14 @@ class Suite(abc.ABC):
         ...
 
     def fail_test(
-        self, result: t.Optional[t.Any] = None, message: t.Optional[str] = None, *, context: t.Optional[t.Any] = None
+        self,
+        result: t.Optional[t.Any] = None,
+        message: t.Optional[str] = None,
+        *,
+        context: t.Optional[t.Any] = None,
+        metrics: t.Optional[t.Dict[str, t.Any]] = None,
+        tables: t.Optional[t.Dict[str, t.List[t.Dict[str, t.Any]]]] = None,
+        metric_specs: t.Optional[t.Dict[str, "MetricSpec"]] = None,
     ) -> Result:
         """Create a failing test result.
 
@@ -635,6 +799,9 @@ class Suite(abc.ABC):
             result: The value to include in the test result.
             message: Optional message describing why the test failed.
             context: Optional contextual data for the test result.
+            metrics: Optional scalar values the test measured, by name.
+            tables: Optional tables (lists of row dictionaries) the test produced, by name.
+            metric_specs: Optional units and expected ranges of the metrics, by name.
 
         Returns:
             Result: A Result object with FAILED status.
@@ -649,6 +816,9 @@ class Suite(abc.ABC):
             message=message,
             context=context,
             description=description,
+            metrics=metrics,
+            tables=tables,
+            metric_specs=metric_specs,
         )
 
     @t.overload
@@ -1152,11 +1322,12 @@ class Runner:
             console: Optional rich Console instance for progress display.
         """
         self.suites: t.Dict[t.Optional[str], t.List[Suite]] = {}
+        self._excluded: t.Dict[int, t.Tuple[str, ...]] = {}
         self._results: t.Optional[t.List[_TaggedResult]] = None
         self._console = console or Console()
 
     @t.overload
-    def add_suite(self, suite: Suite) -> t.Self:
+    def add_suite(self, suite: Suite, *, exclude: t.Optional[t.Iterable[str]] = None) -> t.Self:
         """Add a test suite to the runner without specifying a group.
 
         Args:
@@ -1167,7 +1338,7 @@ class Runner:
         """
 
     @t.overload
-    def add_suite(self, suite: Suite, group: str) -> t.Self:
+    def add_suite(self, suite: Suite, group: str, *, exclude: t.Optional[t.Iterable[str]] = None) -> t.Self:
         """Add a test suite to the runner with a specific group.
 
         Args:
@@ -1178,12 +1349,18 @@ class Runner:
             Runner: Self for method chaining.
         """
 
-    def add_suite(self, suite: Suite, group: t.Optional[str] = None) -> t.Self:
+    def add_suite(
+        self, suite: Suite, group: t.Optional[str] = None, *, exclude: t.Optional[t.Iterable[str]] = None
+    ) -> t.Self:
         """Add a test suite to the runner.
 
         Args:
             suite: Test suite to add.
             group: Optional group name for organizing suites. Defaults to None.
+            exclude: Optional test names or :mod:`fnmatch` patterns (e.g.
+                ``"test_has_errors_on_load"`` or ``"test_*_timing"``) to deselect
+                for this suite. Deselected tests are not run and are not reported,
+                in addition to any :attr:`Suite.disabled_tests`.
 
         Returns:
             Runner: Self for method chaining.
@@ -1199,8 +1376,13 @@ class Runner:
             runner.add_suite(DataSuite(), "Data Validation")
             runner.add_suite(VisualizationSuite(), "Data Validation")
             runner.add_suite(ApiSuite(), "API Tests")
+
+            # Deselect specific tests (by name or fnmatch pattern)
+            runner.add_suite(ContractSuite(), "Contract", exclude=["test_has_errors_on_load"])
             ```
         """
+        if exclude is not None:
+            self._excluded[id(suite)] = self._excluded.get(id(suite), ()) + tuple(exclude)
         self._update_suites(suite, group)
         return self
 
@@ -1232,9 +1414,31 @@ class Runner:
         tests: t.List[_TaggedTest] = []
         for group, suites in self.suites.items():
             for suite in suites:
+                excluded = self._excluded.get(id(suite), ())
                 for test in suite.get_tests():
+                    if _matches_any(test.__name__, excluded):
+                        continue
                     tests.append(_TaggedTest(suite=suite, group=group, test=test))
         return tests
+
+    def _glyph(self, symbol: str, fallback: str) -> str:
+        """Return ``symbol`` if the console encoding can represent it, else ``fallback``.
+
+        Mirrors the encoding-aware fallback of the contract tree renderer, so the progress
+        display never raises ``UnicodeEncodeError`` on a console such as cp1252.
+
+        Args:
+            symbol: The preferred (non-ASCII) glyph.
+            fallback: An ASCII replacement.
+
+        Returns:
+            str: The glyph to print.
+        """
+        try:
+            symbol.encode(self._console.encoding)
+        except (UnicodeEncodeError, LookupError):
+            return fallback
+        return symbol
 
     def _render_status_bar(self, stats: ResultsStatistics, bar_width: int = 20) -> str:
         """Render a colored status bar representing test result proportions.
@@ -1265,7 +1469,7 @@ class Runner:
                 segment_width = round(bar_width * (count / total))
 
             allocated_width += segment_width
-            status_bar += f"[{color}]{'█' * segment_width}[/{color}]"
+            status_bar += f"[{color}]{self._glyph('█', '#') * segment_width}[/{color}]"
 
         return status_bar
 
@@ -1286,7 +1490,7 @@ class Runner:
             f"[progress.description]{{task.description:<{suite_name_width + test_name_width + 5}}}",
             rich.progress.BarColumn(),
             "[progress.percentage]{task.percentage:>3.0f}%",
-            "•",
+            self._glyph("•", "-"),
             rich.progress.TimeElapsedColumn(),
         ]
 
@@ -1322,7 +1526,9 @@ class Runner:
         try:
             for test in tests:
                 test_name = test.__name__
-                test_desc = f"[cyan]{suite_name:<{suite_name_width}} • {test_name:<{test_name_width}}"
+                test_desc = (
+                    f"[cyan]{suite_name:<{suite_name_width}} {self._glyph('•', '-')} {test_name:<{test_name_width}}"
+                )
                 progress.update(suite_task, description=test_desc)
 
                 if setup_failure is None:
@@ -1475,7 +1681,7 @@ class Runner:
             f"[progress.description]{{task.description:<{full_name_width + test_name_width + 5}}}",
             rich.progress.BarColumn(),
             "[progress.percentage]{task.percentage:>3.0f}%",
-            "•",
+            self._glyph("•", "-"),
             rich.progress.TimeElapsedColumn(),
         ]
 
