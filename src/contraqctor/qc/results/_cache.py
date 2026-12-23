@@ -7,12 +7,10 @@ table, relative to the cache folder and ``/``-separated. Parts are appended by
 before the manifest, so a reader that follows the manifest never sees a missing part.
 :func:`compact_cache` does not delete the parts it replaces at once: it lists them
 under ``retired`` in the manifest and deletes them on a later call, so a reader still
-holding the previous manifest can finish. Anyone copying a cache (for example to an
-object store) must copy the part files before ``manifest.json``.
+holding the previous manifest can finish. Anyone copying a cache elsewhere must copy
+the part files before ``manifest.json``.
 
-Paths may be ``str``, ``os.PathLike`` or any pathlib-like object (for example an
-fsspec-backed ``UPath``); only ``/``, ``mkdir``, ``exists``, ``read_text``,
-``write_text``, ``read_bytes``, ``write_bytes`` and ``unlink`` are used on them.
+The cache is a folder on disk; paths may be ``str`` or ``os.PathLike``.
 
 Writing and compacting need ``pyarrow`` (the ``contraqctor[cache]`` extra);
 :func:`cache_rows` and :func:`read_manifest` do not.
@@ -291,7 +289,7 @@ def read_manifest(cache_dir: t.Any) -> dict[str, t.Any]:
     """Read the manifest of a cache.
 
     Args:
-        cache_dir: The cache folder: a ``str``, ``os.PathLike`` or pathlib-like object.
+        cache_dir: The cache folder: a ``str`` or ``os.PathLike``.
 
     Returns:
         The manifest: ``format_version``, ``tables`` (the part paths of each table,
@@ -400,7 +398,7 @@ def append_to_cache(cache_dir: t.Any, entries: Iterable[tuple[ResultsFile, str, 
     """Append results to a cache as one new part per table, then update the manifest.
 
     Args:
-        cache_dir: The cache folder: a ``str``, ``os.PathLike`` or pathlib-like object.
+        cache_dir: The cache folder: a ``str`` or ``os.PathLike``.
         entries: ``(results, session_id, asset_name, location)`` tuples.
 
     Returns:
@@ -485,7 +483,7 @@ def compact_cache(cache_dir: t.Any, *, retire_after: datetime.timedelta = RETIRE
     that loaded the previous manifest time to finish.
 
     Args:
-        cache_dir: The cache folder: a ``str``, ``os.PathLike`` or pathlib-like object.
+        cache_dir: The cache folder: a ``str`` or ``os.PathLike``.
         retire_after: How long a replaced part is kept before a later compaction deletes
             it. Defaults to 24 hours.
 
@@ -595,7 +593,7 @@ def build_cache(
 
     Args:
         folders: Results folders, or folders holding ``contraqctor_qc/results.json``.
-        cache_dir: The cache folder: a ``str``, ``os.PathLike`` or pathlib-like object.
+        cache_dir: The cache folder: a ``str`` or ``os.PathLike``.
         session_id: Gives the session id from the results and the asset name.
             Defaults to the asset name.
         location: Gives the location from the asset name and the results folder.
@@ -606,6 +604,7 @@ def build_cache(
         ImportError: If pyarrow is not installed.
         FileNotFoundError: If a folder holds no ``results.json``.
     """
+    _pyarrow()  # fail before reading any results folder
     entries = []
     for folder in folders:
         root = _results_root(folder)

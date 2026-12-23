@@ -46,7 +46,7 @@ Changelog = "https://github.com/AllenNeuralDynamics/contraqctor/releases"
 
 [dependency-groups]
 
-dev = ['codespell', 'pytest', 'pytest-cov', 'pytest-env', 'ruff', 'interrogate', 'pyright', 'pyarrow>=15', 'universal-pathlib>=0.3.11']
+dev = ['codespell', 'pytest', 'pytest-cov', 'pytest-env', 'ruff', 'interrogate', 'pyright', 'pyarrow>=15']
 
 docs = [
     'zensical',

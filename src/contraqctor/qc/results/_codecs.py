@@ -27,8 +27,7 @@ __all__ = [
 class Codec(abc.ABC):
     """Encodes one kind of object to a file, and decodes it back.
 
-    Paths may be ``pathlib.Path`` or any path object with the same API (for example an
-    fsspec-backed ``UPath``); codecs only use ``write_bytes``/``read_bytes`` and friends.
+    Codecs read and write ``pathlib.Path`` files on disk.
 
     Attributes:
         name: Unique codec name, recorded alongside the artifact.

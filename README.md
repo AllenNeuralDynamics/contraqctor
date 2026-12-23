@@ -79,6 +79,12 @@ render_report(folder, "qc_output/session/report.html")
 uv add contraqctor   # or: pip install contraqctor
 ```
 
+## Upgrading from 0.6
+
+0.7 replaces the contract API, and contracts written for 0.6 must be converted before they run. The
+[migration guide](https://allenneuraldynamics.github.io/contraqctor/migration-0.7/) covers the changes; pin
+`contraqctor<0.7` until your contracts are converted.
+
 ## Documentation
 
 The [documentation](https://allenneuraldynamics.github.io/contraqctor/) has the API reference,

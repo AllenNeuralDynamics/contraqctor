@@ -15,7 +15,7 @@ results = runner.run_all()
 folder = write_results(results, "qc_output/my_asset", dataset=dataset)
 ```
 
-This writes `results.json` and an `assets/` folder (figures and other artifacts) into `qc_output/my_asset`. Passing `dataset` records the contract, session and rig. The folder can also be a `UPath`.
+This writes `results.json` and an `assets/` folder (figures and other artifacts) into `qc_output/my_asset`. Passing `dataset` records the contract, session and rig.
 
 ## Read
 
