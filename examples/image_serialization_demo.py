@@ -190,7 +190,6 @@ def main():
     console_reporter = qc.ConsoleReporter()
     console_reporter.report_results(
         tagged_results,
-        stats,
         serialize_context_exportable_obj=True,
         asset_output_dir="./report/assets",
     )
@@ -201,7 +200,6 @@ def main():
     html_reporter_no_serialize = qc.HtmlReporter("test_report_no_serialize.html")
     html_reporter_no_serialize.report_results(
         tagged_results,
-        stats,
         serialize_context_exportable_obj=False,
     )
     print("HTML report (without serialization) saved to: test_report_no_serialize.html")
@@ -212,7 +210,6 @@ def main():
     html_reporter_with_serialize = qc.HtmlReporter("test_report_with_serialize.html")
     html_reporter_with_serialize.report_results(
         tagged_results,
-        stats,
         serialize_context_exportable_obj=True,
     )
     print("HTML report (with serialization) saved to: test_report_with_serialize.html")

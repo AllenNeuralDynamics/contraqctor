@@ -150,3 +150,40 @@ class TestRunner:
         assert stats[Status.ERROR] == 2
         assert stats[Status.SKIPPED] == 2
         assert stats[Status.WARNING] == 2
+
+
+class _Cp1252Stream:
+    """A text stream that, like a legacy Windows console, can only encode cp1252."""
+
+    encoding = "cp1252"
+
+    def __init__(self):
+        self.chunks = []
+
+    def write(self, text):
+        text.encode("cp1252")
+        self.chunks.append(text)
+        return len(text)
+
+    def flush(self):
+        pass
+
+    def isatty(self):
+        return False
+
+
+def test_run_all_with_progress_on_cp1252_console():
+    """The progress display falls back to ASCII glyphs when the console cannot encode them."""
+    from rich.console import Console
+
+    stream = _Cp1252Stream()
+    console = Console(file=stream, force_terminal=True, width=120, legacy_windows=False)
+    runner = Runner(console=console)
+    runner.add_suite(MockSuite())
+
+    results = runner.run_all_with_progress(reporter=ConsoleReporter(console=console))
+
+    assert sum(len(r) for r in results.values()) == 6
+    output = "".join(stream.chunks)
+    assert "#" in output
+    assert "\u2588" not in output

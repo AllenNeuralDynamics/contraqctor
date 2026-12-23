@@ -104,18 +104,22 @@ nav:
     - csv: api/contract/csv.md
     - harp: api/contract/harp.md
     - json: api/contract/json.md
+    - metadata: api/contract/metadata.md
     - mux: api/contract/mux.md
     - render: api/contract/render.md
     - text: api/contract/text.md
     - utils: api/contract/utils.md
+    - versions: api/contract/versions.md
   - Qc:
     - base: api/qc/base.md
     - camera: api/qc/camera.md
     - contract: api/qc/contract.md
     - core: api/qc/core.md
     - csv: api/qc/csv.md
+    - export: api/qc/export.md
     - harp: api/qc/harp.md
     - reporters: api/qc/reporters.md
+    - results: api/qc/results.md
     - serializers: api/qc/serializers.md
   - Repair:
     - camera: api/repair/camera.md
