@@ -370,8 +370,12 @@ class HarpHubTestSuite(Suite):
     def test_is_read_dump_synchronized(self):
         """Check if the read dump from the devices arrives are roughly the same time"""
         if self.read_dump_jitter_threshold_s is None:
-            return self.skip_test("No read dump jitter threshold provided, skipping test.")
+            yield self.skip_test("No read dump jitter threshold provided, skipping test.")
+            return
         clock_dump_time = self._get_read_dump_time(self.clock_generator_device)
+        if clock_dump_time is None:
+            yield self.fail_test(None, f"Clock generator {self.clock_generator_device.name} has no requested read dump")
+            return
         for device in self.devices:
             t_dump = self._get_read_dump_time(device)
             if t_dump is None:

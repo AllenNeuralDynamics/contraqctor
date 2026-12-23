@@ -507,4 +507,12 @@ class TestHarpHubTestSuite:
 
         suite = HarpHubTestSuite(clock_generator_device, subordinate_devices, read_dump_jitter_threshold_s=None)
         result = list(suite.test_is_read_dump_synchronized())
-        assert all([r.status == Status.SKIPPED for r in result])
+        assert [r.status for r in result] == [Status.SKIPPED]
+
+    def test_missing_clock_dump(self, clock_generator_device, subordinate_devices):
+        del clock_generator_device._registers["OperationControl"]
+        suite = HarpHubTestSuite(clock_generator_device, subordinate_devices)
+
+        (result,) = suite.test_is_read_dump_synchronized()
+        assert result.status == Status.FAILED
+        assert "Clock generator" in result.message
