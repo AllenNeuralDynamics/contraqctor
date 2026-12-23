@@ -122,12 +122,15 @@ class MetadataFile(Reader[TFileData], _MetadataFileState):
     def _read(self) -> TFileData:
         """Validate ``.json`` against ``model`` when there is one.
 
+        Validation runs in JSON mode, as for a file read with ``model_validate_json``, so values
+        that only JSON mode coerces (for example enum dictionary keys written as strings) load.
+
         Returns:
             An instance of ``model``, or the raw object.
         """
         if self.model is None:
             return cast(TFileData, self.json)
-        return cast(TFileData, self.model.model_validate(self.json))
+        return cast(TFileData, self.model.model_validate_json(json.dumps(self.json)))
 
     def _data_type(self) -> type | None:
         """Return the model class, or ``dict`` for raw JSON.

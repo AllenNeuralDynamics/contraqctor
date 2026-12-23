@@ -1,10 +1,12 @@
 """Tests for the dataset-level ``Metadata`` slot."""
 
 import copy
+import enum
 import io
 import json
 from typing import Any, Literal
 
+import pydantic
 import pytest
 import rich.console
 from aind_behavior_services.rig import Rig
@@ -232,3 +234,27 @@ def _render(ds) -> str:
     buffer = io.StringIO()
     print_contract(ds, console=rich.console.Console(file=buffer, width=200, color_system=None))
     return buffer.getvalue()
+
+
+
+class _Target(enum.Enum):
+    SPEED = "Speed"
+
+
+class _EnumKeyed(pydantic.BaseModel):
+    """A strict model with enum dictionary keys, like VR Foraging's task ``updaters``."""
+
+    model_config = pydantic.ConfigDict(strict=True)
+    updaters: dict[_Target, int] = {}
+
+
+def test_validates_in_json_mode(tmp_path):
+    """Enum dictionary keys written as strings load, as they do with ``model_validate_json``."""
+    path = tmp_path / "task.json"
+    path.write_text(json.dumps({"updaters": {"Speed": 3}}))
+    with pytest.raises(pydantic.ValidationError):
+        _EnumKeyed.model_validate(json.loads(path.read_text()))  # python mode rejects the string key
+
+    task = MetadataFile(path, model=_EnumKeyed).load()
+    assert not task.has_error
+    assert task.data.updaters == {_Target.SPEED: 3}
