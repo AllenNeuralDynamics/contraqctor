@@ -28,6 +28,7 @@ dependencies = [
     'requests',
     'rich',
     'semver',
+    'typing_extensions',
     'scipy',
     "opencv-python",
 ]
