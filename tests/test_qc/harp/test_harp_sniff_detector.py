@@ -240,3 +240,95 @@ class TestHarpSniffDetectorTestSuite:
         assert result.status == Status.FAILED
         assert "Failed to detect sufficient peaks" in result.message
         assert result.result == {"num_peaks": 0}
+
+
+def _make_device(signal, fs=250.0):
+    t = np.arange(len(signal)) / fs
+    device = MockHarpDevice(whoami=1401)
+    device._registers["RawVoltage"] = MockHarpRegister(
+        "RawVoltage",
+        pd.DataFrame({"value": signal, "message_type": ["Event"] * len(t)}, index=pd.Index(t, name="Seconds")),
+    )
+    device._registers["RawVoltageDispatchRate"] = MockHarpRegister(
+        "RawVoltageDispatchRate",
+        pd.DataFrame({"value": [fs], "message_type": ["Read"]}, index=pd.Index([0.0], name="Seconds")),
+    )
+    suite = HarpSniffDetectorTestSuite(device)
+    suite.setup_suite()
+    return suite
+
+
+def _breathing(duration=120.0, fs=250.0, rate=5.0, amp=200.0, noise=2.0, seed=0):
+    rng = np.random.default_rng(seed)
+    t = np.arange(int(duration * fs)) / fs
+    return 2000 + amp * np.sin(2 * np.pi * rate * t) + noise * rng.standard_normal(len(t))
+
+
+def _dead(duration=120.0, fs=250.0, seed=0):
+    rng = np.random.default_rng(seed)
+    return 2000 + 3.0 * rng.standard_normal(int(duration * fs))
+
+
+class TestIssue111Metrics:
+    """Synthetic-signal tests for the metrics proposed in issue #111."""
+
+    def test_amplitude(self):
+        r = _make_device(_breathing()).test_amplitude()
+        assert r.status == Status.PASSED
+        assert r.result["amplitude"] > 100
+        assert r.result["snr_db"] <= 60
+
+        r = _make_device(_dead()).test_amplitude()
+        assert r.status == Status.FAILED
+        assert r.result["amplitude"] < 10
+
+        r = _make_device(_breathing(amp=8.0, noise=0.1)).test_amplitude()
+        assert r.status == Status.WARNING
+
+    def test_amplitude_flat_signal(self):
+        r = _make_device(np.full(2500, 2000.0)).test_amplitude()
+        assert r.status == Status.FAILED
+
+    def test_breathing_events(self):
+        r = _make_device(_breathing()).test_breathing_events()
+        assert r.status == Status.PASSED
+        assert abs(r.result["mean_breathing_rate_hz"] - 5.0) < 0.5
+        assert r.result["alternation_break_fraction"] < 0.01
+        assert r.result["out_of_band_fraction"] < 0.05
+
+        r = _make_device(_dead()).test_breathing_events()
+        assert r.status == Status.FAILED
+
+    def test_breathing_events_flat(self):
+        r = _make_device(np.full(2500, 2000.0)).test_breathing_events()
+        assert r.status == Status.FAILED
+
+    def test_artifacts(self):
+        r = _make_device(_breathing()).test_artifacts()
+        assert r.status == Status.PASSED
+        assert r.result["artifact_count"] == 0
+
+        sig = _breathing()
+        for start in range(0, len(sig), 2500):
+            sig[start : start + 5] += 40000
+        r = _make_device(sig).test_artifacts()
+        assert r.result["artifact_count"] > 0
+        assert r.status == Status.WARNING
+
+    def test_rolling_window_quality(self):
+        r = _make_device(_breathing()).test_rolling_window_quality()
+        assert r.status == Status.PASSED
+        assert r.result["good_time_fraction"] == pytest.approx(1.0)
+        assert r.result["longest_good_run_s"] == pytest.approx(120.0, abs=1)
+
+        r = _make_device(_dead()).test_rolling_window_quality()
+        assert r.status == Status.FAILED
+
+        sig = np.concatenate([_breathing(duration=40.0), _dead(duration=80.0)])
+        r = _make_device(sig).test_rolling_window_quality()
+        assert r.status == Status.WARNING
+        assert 0.2 <= r.result["good_time_fraction"] < 0.5
+
+    def test_overridable_thresholds(self):
+        suite = HarpSniffDetectorTestSuite(MockHarpDevice(), amplitude_fail_thr=1000.0)
+        assert suite.amplitude_fail_thr == 1000.0
