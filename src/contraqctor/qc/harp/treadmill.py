@@ -182,7 +182,10 @@ class HarpTreadmillTestSuite(HarpDeviceTypeTestSuite):
 
     def test_torque_limit_tripwire(self):
         """Tests if the torque limit tripwire was triggered."""
-        tripwire = self._harp_device["TorqueLimitState"].read()
+        register = self._harp_device["TorqueLimitState"]
+        if not register.exists():
+            return self.skip_test("TorqueLimitState was not recorded; this firmware may not log it")
+        tripwire = register.read()
         tripwire = tripwire[tripwire["message_type"] == "Event"]
         trips = tripwire["value"] > 0
         n = int(trips.sum())

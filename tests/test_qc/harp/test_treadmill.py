@@ -27,6 +27,9 @@ class MockHarpRegister:
     def read(self):
         return self._data
 
+    def exists(self):
+        return self._has_data
+
 
 class MockHarpDevice:
     def __init__(self, name="Treadmill", registers=None, whoami=1402):
@@ -241,6 +244,11 @@ class TestHarpTreadmillTestSuite:
         assert result.status == Status.FAILED
         assert result.message is not None
         assert result.result is not None
+
+    def test_torque_limit_tripwire_skips_unrecorded_register(self, mock_treadmill_device):
+        mock_treadmill_device._registers["TorqueLimitState"] = MockHarpRegister("TorqueLimitState", has_data=False)
+        result = HarpTreadmillTestSuite(mock_treadmill_device).test_torque_limit_tripwire()
+        assert result.status == Status.SKIPPED
 
     def test_torque_limit_tripwire(self, mock_treadmill_device, mock_treadmill_device_tripwire):
         suite = HarpTreadmillTestSuite(mock_treadmill_device)
