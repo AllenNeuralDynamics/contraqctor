@@ -1421,6 +1421,25 @@ class Runner:
                     tests.append(_TaggedTest(suite=suite, group=group, test=test))
         return tests
 
+    def _glyph(self, symbol: str, fallback: str) -> str:
+        """Return ``symbol`` if the console encoding can represent it, else ``fallback``.
+
+        Mirrors the encoding-aware fallback of the contract tree renderer, so the progress
+        display never raises ``UnicodeEncodeError`` on a console such as cp1252.
+
+        Args:
+            symbol: The preferred (non-ASCII) glyph.
+            fallback: An ASCII replacement.
+
+        Returns:
+            str: The glyph to print.
+        """
+        try:
+            symbol.encode(self._console.encoding)
+        except (UnicodeEncodeError, LookupError):
+            return fallback
+        return symbol
+
     def _render_status_bar(self, stats: ResultsStatistics, bar_width: int = 20) -> str:
         """Render a colored status bar representing test result proportions.
 
@@ -1450,7 +1469,7 @@ class Runner:
                 segment_width = round(bar_width * (count / total))
 
             allocated_width += segment_width
-            status_bar += f"[{color}]{'█' * segment_width}[/{color}]"
+            status_bar += f"[{color}]{self._glyph('█', '#') * segment_width}[/{color}]"
 
         return status_bar
 
@@ -1471,7 +1490,7 @@ class Runner:
             f"[progress.description]{{task.description:<{suite_name_width + test_name_width + 5}}}",
             rich.progress.BarColumn(),
             "[progress.percentage]{task.percentage:>3.0f}%",
-            "•",
+            self._glyph("•", "-"),
             rich.progress.TimeElapsedColumn(),
         ]
 
@@ -1507,7 +1526,9 @@ class Runner:
         try:
             for test in tests:
                 test_name = test.__name__
-                test_desc = f"[cyan]{suite_name:<{suite_name_width}} • {test_name:<{test_name_width}}"
+                test_desc = (
+                    f"[cyan]{suite_name:<{suite_name_width}} {self._glyph('•', '-')} {test_name:<{test_name_width}}"
+                )
                 progress.update(suite_task, description=test_desc)
 
                 if setup_failure is None:
@@ -1660,7 +1681,7 @@ class Runner:
             f"[progress.description]{{task.description:<{full_name_width + test_name_width + 5}}}",
             rich.progress.BarColumn(),
             "[progress.percentage]{task.percentage:>3.0f}%",
-            "•",
+            self._glyph("•", "-"),
             rich.progress.TimeElapsedColumn(),
         ]
 
