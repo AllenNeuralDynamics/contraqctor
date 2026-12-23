@@ -1,6 +1,7 @@
 import abc
 import typing as t
 
+import numpy as np
 import pandas as pd
 import semver
 from harp.device.core import ClockConfigurationFlags
@@ -158,12 +159,14 @@ class HarpDeviceTestSuite(Suite):
                     replies = replies[replies.index >= op_ctr]
 
                     if len(requests) != len(replies):
+                        missed = self._find_unanswered_requests(requests.index.values, replies.index.values)
                         reg_error.append(
                             {
                                 "register": req_reg.name,
                                 "requests": len(requests),
                                 "responses": len(replies),
-                                "requests_timestamps": [f"{x:.6f}" for x in requests.index],
+                                "missed_count": len(missed),
+                                "missed_requests_timestamps": [f"{x:.6f}" for x in missed],
                             }
                         )
 
@@ -178,6 +181,24 @@ class HarpDeviceTestSuite(Suite):
                 "Request/Response check failed. Some requests do not have a corresponding response.",
                 context={"register_errors": reg_error},
             )
+
+    @staticmethod
+    def _find_unanswered_requests(requests: np.ndarray, replies: np.ndarray) -> list[float]:
+        """Return the timestamps of requests that have no matching reply.
+
+        Each reply is paired with the most recent still-unanswered request issued
+        at or before it. Requests left unpaired are considered missed.
+        """
+        events = sorted(
+            [(float(t), 0) for t in requests] + [(float(t), 1) for t in replies],
+        )
+        pending: list[float] = []
+        for ts, kind in events:
+            if kind == 0:
+                pending.append(ts)
+            elif pending:
+                pending.pop()
+        return pending
 
     def test_registers_are_monotonicity(self):
         """
