@@ -139,7 +139,7 @@ def mock_treadmill_device_tripwire():
     device = MockHarpDevice(whoami=1402)
     time_index = np.linspace(0, 10, 1000)
     torque_limit = np.zeros(len(time_index))
-    torque_limit[100] = 1  # simulate tripwire triggered
+    torque_limit[[100, 200]] = 1
     torque_limit_df = pd.DataFrame(
         {"value": torque_limit, "message_type": ["Event"] * len(time_index)},
         index=pd.Index(time_index, name="Seconds"),
@@ -246,9 +246,11 @@ class TestHarpTreadmillTestSuite:
         suite = HarpTreadmillTestSuite(mock_treadmill_device)
         result = suite.test_torque_limit_tripwire()
         assert result.status == Status.PASSED
+        assert result.result == 0
         assert result.message is not None and "Torque limit tripwire was never triggered" in result.message
 
         suite = HarpTreadmillTestSuite(mock_treadmill_device_tripwire)
         result = suite.test_torque_limit_tripwire()
         assert result.status == Status.FAILED
-        assert result.message is not None and "Torque limit tripwire was triggered" in result.message
+        assert result.result == 2
+        assert result.message is not None and "triggered 2 times" in result.message

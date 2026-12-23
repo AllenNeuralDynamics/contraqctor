@@ -185,6 +185,7 @@ class HarpTreadmillTestSuite(HarpDeviceTypeTestSuite):
         tripwire = self._harp_device["TorqueLimitState"].read()
         tripwire = tripwire[tripwire["message_type"] == "Event"]
         trips = tripwire["value"] > 0
-        if n := trips.sum() == 0:
+        n = int(trips.sum())
+        if n == 0:
             return self.pass_test(n, "Torque limit tripwire was never triggered during the session")
         return self.fail_test(n, f"Torque limit tripwire was triggered {n} times during the session")
