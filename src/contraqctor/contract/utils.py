@@ -11,6 +11,7 @@ from contraqctor._typing import ErrorOnLoad
 
 from .base import DataStream, StreamPath
 from .collection import Collection, Dataset, DynamicCollection
+from .metadata import BaseMetadata
 
 __all__ = ["describe_contract"]
 
@@ -25,6 +26,17 @@ def describe_contract(
 
     Everything except ``state`` (and the ``children`` of dynamic collections) depends only on the
     contract class. Describing never loads data.
+
+    The top level holds ``schema_version``, ``metadata`` and the description of ``target``. When
+    ``target`` has exactly one direct metadata child (a ``BaseMetadata``), that child is described under
+    ``metadata`` and left out of ``children``; otherwise ``metadata`` is None.
+
+    A ``Dataset`` node also reports ``version`` (its class version) and ``best_effort`` (the
+    message of the best-effort range ``ContractVersions.open`` used for it, else None).
+
+    Each node reports ``optional`` (True when the node is optional, by its own tag or inherited
+    from an ancestor tagged ``optional(..., include_children=True)``) and ``optional_children``
+    (True only on the node that was tagged with ``include_children=True``).
 
     Args:
         target: A stream (usually a dataset instance), or a ``Collection`` subclass. A class is
@@ -51,8 +63,18 @@ def describe_contract(
         target, check_presence = target(), False
     if not isinstance(target, DataStream):
         raise TypeError(f"Expected a stream or a Collection subclass, got {type(target).__name__}.")
-    description: dict[str, Any] = {"schema_version": SCHEMA_VERSION}
-    description.update(_describe_node(target, check_presence=check_presence, sizes=sizes))
+    children = _children(target)
+    metadata = [child for child in children or [] if isinstance(child, BaseMetadata)]
+    split = metadata[0] if len(metadata) == 1 else None
+    description: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "metadata": None
+        if split is None
+        else _describe_node(
+            split, check_presence=check_presence, sizes=sizes, attribute=_child_attributes(target).get(id(split))
+        ),
+    }
+    description.update(_describe_node(target, check_presence=check_presence, sizes=sizes, exclude=split))
     return description
 
 
@@ -169,6 +191,25 @@ def _children(node: DataStream[Any]) -> list[DataStream[Any]] | None:
     return None
 
 
+def _child_attributes(node: DataStream[Any]) -> dict[int, str]:
+    """Return the attribute name of each child of a node, keyed by ``id(child)``.
+
+    Declared children are reached by the attribute they are declared under; children of a dynamic
+    collection by the snake_case form of their name, when that form is a usable attribute.
+
+    Args:
+        node: The parent stream.
+
+    Returns:
+        ``id(child)`` mapped to its attribute name; children reachable only by ``[name]`` are left out.
+    """
+    if isinstance(node, Collection):
+        return {id(child): attr for attr, child in node._children.items()}
+    if isinstance(node, DynamicCollection) and node.has_data:
+        return {id(child): attr for attr, child in node._attr_index.items()}
+    return {}
+
+
 def _status(node: DataStream[Any]) -> str:
     """Return the load status of a node, without loading.
 
@@ -202,7 +243,10 @@ def _fallback_used(node: DataStream[Any], resolved: StreamPath | None) -> bool:
     candidates = node._path_candidates
     if resolved is None or len(candidates) < 2 or node._chosen_path is None:
         return False
-    return node._chosen_path != node._join(candidates[0])
+    try:
+        return node._chosen_path != node._join(candidates[0])
+    except OSError:
+        return False
 
 
 def _state(node: DataStream[Any], *, sizes: bool) -> dict[str, Any]:
@@ -248,13 +292,23 @@ def _state(node: DataStream[Any], *, sizes: bool) -> dict[str, Any]:
     }
 
 
-def _describe_node(node: DataStream[Any], *, check_presence: bool, sizes: bool) -> dict[str, Any]:
+def _describe_node(
+    node: DataStream[Any],
+    *,
+    check_presence: bool,
+    sizes: bool,
+    exclude: DataStream[Any] | None = None,
+    attribute: str | None = None,
+) -> dict[str, Any]:
     """Describe one node and its children.
 
     Args:
         node: The stream.
         check_presence: Whether to include ``state``.
         sizes: Whether to include file sizes in ``state``.
+        exclude: A child left out of ``children`` (the metadata described separately).
+        attribute: The attribute the parent exposes this node under (None for the root, or a
+            child reachable only by ``[name]``).
 
     Returns:
         The node's description (without ``schema_version``).
@@ -262,8 +316,12 @@ def _describe_node(node: DataStream[Any], *, check_presence: bool, sizes: bool) 
     data_type = node._data_type()
     has_parent = node.parent is not None
     children = _children(node)
+    if children is not None and exclude is not None:
+        children = [child for child in children if child is not exclude]
+    attributes = _child_attributes(node)
     description: dict[str, Any] = {
         "name": node.name,
+        "attribute": attribute,
         "type": _qualified_name(type(node)),
         "kind": _kind(node),
         "data_type": None if data_type is None else _qualified_name(data_type),
@@ -272,13 +330,18 @@ def _describe_node(node: DataStream[Any], *, check_presence: bool, sizes: bool) 
         "aliases": _aliases(node),
         "description": node.description,
         "optional": node.optional,
+        "optional_children": node.optional_children,
         "settings": _to_json(node._settings()),
         "details": _to_json(node._describe_details()),
         "state": _state(node, sizes=sizes) if check_presence else None,
         "children": None
         if children is None
-        else [_describe_node(child, check_presence=check_presence, sizes=sizes) for child in children],
+        else [
+            _describe_node(child, check_presence=check_presence, sizes=sizes, attribute=attributes.get(id(child)))
+            for child in children
+        ],
     }
     if isinstance(node, Dataset):
         description["version"] = node.version
+        description["best_effort"] = node.best_effort
     return description

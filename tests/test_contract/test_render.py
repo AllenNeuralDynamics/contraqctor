@@ -47,7 +47,9 @@ def test_html_is_escaped_fragment(tmp_path):
 
     html_out = to_html(C(tmp_path).describe())
     assert html_out.startswith('<div class="cqc-tree">') and "<script>" not in html_out
-    assert "&lt;b&gt;x&lt;/b&gt;" in html_out and "<details" in html_out
+    assert "&lt;b&gt;x&lt;/b&gt;" in html_out and '<details class="cqc-d' in html_out
+    # The description is also the line's tooltip, escaped like everything else.
+    assert '<summary class="cqc-s" title="&lt;b&gt;x&lt;/b&gt;">' in html_out
     assert C(tmp_path)._repr_html_() == html_out
 
 
@@ -185,8 +187,29 @@ def test_html_structure(tmp_path):
     ds = Root(tmp_path).load_all()
     html_out = to_html(ds.describe())
     assert html_out.count("<style>") == 1 and html_out.endswith("</div>")
-    assert html_out.count('<details class="cqc-node" open>') == 2  # collections (Root, inner) open by default
-    assert html_out.count("<details") == html_out.count("</details>") == 6
-    assert "<dt>settings</dt>" in html_out and "<dt>state</dt>" in html_out
+    assert html_out.count("<details") == html_out.count("</details>")
+    # The dataset and the inner collection start open; every stream starts closed.
+    assert html_out.count('<details class="cqc-d cqc-group" open>') == 2
+    assert '<details class="cqc-d cqc-leaf">' in html_out
     assert "http" not in html_out and "<script" not in html_out and "<link" not in html_out
-    assert "maybe_top" in html_out and "○" in html_out
+    # Opening a stream shows how to reach it and where it lives, from the dataset root.
+    assert ">ds.inner.a<" in html_out and "<code>inner/a.txt</code>" in html_out and ">ds.top<" in html_out
+    assert "Contract version 1.2.3" in html_out
+    # State: the optional stream that is missing is tagged and counted; aliases are listed.
+    assert 'cqc-absent">absent</span>' in html_out and "1 absent" in html_out
+    assert "deprecated name: old_top" in html_out and "also: also_top" in html_out
+
+
+def test_html_of_a_contract_class_shows_no_state():
+    # What a docs build renders: the contract class, with no dataset on disk.
+    html_out = to_html(describe_contract(Root))
+    assert ">absent<" not in html_out and ">error<" not in html_out and ">not loaded<" not in html_out
+    assert ">ds.inner.a<" in html_out
+
+
+def test_html_dynamic_children_are_closed_lines(folder):  # noqa: F811  # fixture
+    m = MapFromPaths(folder / "things", factory=PathEcho, include=["*.txt"]).load()
+    html_out = to_html(m.describe())
+    # A loaded dynamic collection starts closed; its children are lines that open onto their facts.
+    assert '<details class="cqc-d cqc-group">' in html_out and " open>" not in html_out
+    assert '<code class="cqc-file">a.txt</code>' in html_out and "<dt>Path</dt><dd><code>a.txt</code>" in html_out

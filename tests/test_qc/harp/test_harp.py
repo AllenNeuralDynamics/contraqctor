@@ -20,6 +20,7 @@ class MockHarpRegister:
         self.name = name
         self._data = data
         self._has_data = has_data
+        self.optional = False
 
     @property
     def has_data(self):
@@ -307,6 +308,19 @@ class TestHarpDeviceTestSuite:
         expected = HarpDeviceTestSuite(mock_harp_device, None).test_request_response()
         assert result.status == Status.SKIPPED
         assert result.message == expected.message
+
+    def test_request_response_skips_missing_operation_control(self, mock_harp_device, tmp_path):
+        """A commands device whose registers are optional skips when OperationControl was never written."""
+        folder = tmp_path / "Dev.harp"
+        folder.mkdir()
+        (folder / "device.yml").write_text(
+            "device: Dev\nwhoAmI: 1234\nfirmwareVersion: '1.0'\nhardwareTargets: '1.0'\nregisters: {}\n"
+        )
+        commands = optional(HarpDevice(folder), include_children=True).load()
+        assert not commands["OperationControl"].exists()
+
+        result = HarpDeviceTestSuite(mock_harp_device, commands).test_request_response()
+        assert result.status == Status.SKIPPED
 
     def test_request_response_skips_unloaded_missing_optional_commands(self, mock_harp_device, tmp_path):
         """A missing optional commands device skips even when it was never loaded."""

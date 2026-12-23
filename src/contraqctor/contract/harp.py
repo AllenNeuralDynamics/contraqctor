@@ -24,7 +24,7 @@ from harp.protocol import RegisterBase
 from pydantic import AnyHttpUrl, BaseModel, Field
 from typing_extensions import TypeAliasType, TypeVar
 
-from .base import DataStream, Reader, StreamPath, local_file
+from .base import DataStream, Reader, StreamPath, local_file, resolve_path
 from .collection import DynamicCollection
 
 if TYPE_CHECKING:
@@ -82,7 +82,8 @@ TModule = TypeVar("TModule", bound=DeviceModuleLike, default=SchemaDeviceModule)
 class HarpRegister(Reader[pd.DataFrame]):
     """One register of a ``HarpDevice``, read into a DataFrame through the device's dataset reader.
 
-    Registers are built by their ``HarpDevice`` when it loads; they have no path of their own.
+    Registers are built by their ``HarpDevice`` when it loads; they have no declared path, and
+    their ``resolved_path`` is their own ``<DeviceName>_<address>.bin`` file in the device folder.
     They inherit ``keep_type``, ``decode_enums`` and ``demux_bit_masks`` from the device and may
     change them afterwards (which clears their cached data).
 
@@ -113,6 +114,32 @@ class HarpRegister(Reader[pd.DataFrame]):
             raise ValueError(f"Register '{self.resolved_name}' is not attached to a HarpDevice.")
         return parent
 
+    @property
+    def resolved_path(self) -> StreamPath:
+        """The register's own data file inside the device folder.
+
+        The file the device's dataset reader found for the register's address (the first one
+        when the register was logged in several chunks); when there is none, the file the
+        Harp format expects, ``<DeviceName>_<address>.bin``. Never loads the device.
+
+        Raises:
+            ValueError: If the register is not attached to a ``HarpDevice``.
+        """
+        device = self._device()
+        folder = device._folder()
+        reader = device._dataset_reader
+        address = self.register_class.address
+        if reader is None:
+            module = device._device_module or device.module
+            device_name = getattr(module, "DEVICE_NAME", None) if module is not None else None
+            if not device_name:
+                return folder
+            return folder / f"{device_name}_{address}.bin"
+        files = reader.paths.get(address)
+        if files:
+            return folder / files[0].name
+        return folder / f"{reader.name}_{address}.bin"
+
     def exists(self) -> bool:
         """Whether the device dataset has a data file for this register.
 
@@ -134,7 +161,9 @@ class HarpRegister(Reader[pd.DataFrame]):
         # harp.data returns an empty frame for a register with no file; a missing register is
         # reported as a load error instead.
         if self.register_class.address not in reader.paths:
-            raise FileNotFoundError(f"No data file found for register '{self.resolved_name}'.")
+            raise FileNotFoundError(
+                f"No data file found for register '{self.resolved_name}': expected '{self.resolved_path}'."
+            )
         return reader.read(
             self.register_class,
             keep_type=self.keep_type,
@@ -268,7 +297,7 @@ def _resolve_device_yml(hint: DeviceYmlSource, folder: StreamPath) -> bytes:
         case DeviceYmlByFile(path=path):
             # If a device.yml is provided we trivially pass it to the reader
             if path is None:
-                return (folder / "device.yml").read_bytes()
+                return resolve_path(folder, pathlib.PurePath("device.yml")).read_bytes()
             return pathlib.Path(path).read_bytes()
 
         case DeviceYmlByUrl(url=url):
@@ -475,9 +504,14 @@ class HarpDevice(DynamicCollection[HarpRegister], _HarpDeviceState, Generic[TMod
             The registers, sorted by address.
 
         Raises:
-            FileNotFoundError: If the ``device.yml`` is needed and cannot be found.
+            FileNotFoundError: If the device folder does not exist, or the ``device.yml`` is
+                needed and cannot be found.
             ValueError: If the ``device.yml`` is invalid.
         """
+        if not self.resolved_path.exists():
+            # Without this check a missing folder would load with every register missing (or,
+            # through ``_folder``, read the parent folder).
+            raise FileNotFoundError(f"Device folder of '{self.resolved_name}' does not exist: {self.resolved_path}")
         folder = self._folder()
         module: Any = self.module
         if module is None:

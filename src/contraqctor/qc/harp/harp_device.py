@@ -137,7 +137,10 @@ class HarpDeviceTestSuite(Suite):
         if cmds is None or cmds.is_absent or (cmds.optional and not cmds.exists()):
             return self.skip_test("No harp device commands provided")
 
-        op_ctr: pd.DataFrame = self.harp_device_commands["OperationControl"].data
+        op_ctr_reg = cmds["OperationControl"]
+        if op_ctr_reg.optional and not op_ctr_reg.exists():
+            return self.skip_test("No OperationControl command recorded")
+        op_ctr: pd.DataFrame = op_ctr_reg.data
         op_ctr = op_ctr[op_ctr["message_type"] == "Write"]
         op_ctr = op_ctr.index.values[0]
 

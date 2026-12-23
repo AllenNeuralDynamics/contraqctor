@@ -122,6 +122,26 @@ def test_attribute_form_of_child_names():
     assert {"face_camera", "analog_data", "a"} <= set(dir(m))
 
 
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("FaceCamera", "face_camera"),
+        ("RGBArray", "rgb_array"),
+        ("OlfactometerExtension1", "olfactometer_extension1"),
+        ("DIPort0", "di_port0"),
+        ("IOPort2State", "io_port2_state"),
+        ("Camera2Left", "camera2_left"),
+        ("DO0Toggle", "do0_toggle"),
+        ("Behavior_34", "behavior_34"),
+        ("Camera-2", "camera_2"),
+    ],
+)
+def test_attribute_form_rules(name, expected):
+    from contraqctor.contract.collection import _attribute_form
+
+    assert _attribute_form(name) == expected
+
+
 def test_attribute_unknown_raises_attribute_error():
     m = Named(names=["a"])
     with pytest.raises(AttributeError):

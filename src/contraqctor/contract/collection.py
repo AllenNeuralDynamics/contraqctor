@@ -410,7 +410,10 @@ class Collection(DataStream[list[DataStream[Any]]]):
 class Dataset(Collection):
     """A versioned root collection.
 
-    ``version`` is a semantic version string, validated when the class is defined.
+    ``version`` is a semantic version string, validated when the class is defined. A dataset
+    declares at most one metadata child (a ``BaseMetadata``: ``Metadata`` or ``JsonMetadata``).
+    ``best_effort`` is set on an instance that ``ContractVersions.open`` opened through a range
+    registered as best effort.
 
     Examples:
         ```python
@@ -426,6 +429,15 @@ class Dataset(Collection):
 
     version: ClassVar[str] = "0.0.0"
 
+    @property
+    def best_effort(self) -> str | None:
+        """Why this dataset was opened with a best-effort contract, or None.
+
+        Set by ``ContractVersions.open`` when the version fell in a range registered with
+        ``best_effort=``; reported by ``describe()`` next to ``version``.
+        """
+        return self.__dict__.get("_best_effort")
+
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Validate ``version`` as a semantic version.
 
@@ -434,9 +446,15 @@ class Dataset(Collection):
 
         Raises:
             ValueError: If ``version`` is not a valid semantic version.
+            TypeError: If more than one metadata child is declared.
         """
         super().__init_subclass__(**kwargs)
         semver.Version.parse(cls.version)
+        from .metadata import BaseMetadata
+
+        metadata = [attr for attr, child in cls._declared.items() if isinstance(child, BaseMetadata)]
+        if len(metadata) > 1:
+            raise TypeError(f"{cls.__qualname__} declares more than one metadata: {metadata}.")
 
 
 class _DynamicState:
@@ -452,7 +470,8 @@ class _DynamicState:
 def _attribute_form(name: str) -> str:
     """Return the snake_case attribute form of a child name.
 
-    ``_`` is inserted at lower-to-upper and acronym-to-word boundaries, the result is lowercased
+    ``_`` is inserted at lower-or-digit-to-upper and acronym-to-word boundaries (digits stay with
+    the word before them: ``IOPort2State`` -> ``io_port2_state``), the result is lowercased
     and non-identifier characters become ``_`` (``FaceCamera`` -> ``face_camera``).
 
     Args:
@@ -461,7 +480,7 @@ def _attribute_form(name: str) -> str:
     Returns:
         The attribute form; it may still not be a valid identifier.
     """
-    snake = re.sub(r"([a-z])([A-Z])", r"\1_\2", name)
+    snake = re.sub(r"([a-z\d])([A-Z])", r"\1_\2", name)
     snake = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", snake)
     return re.sub(r"\W", "_", snake.lower())
 

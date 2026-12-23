@@ -1,5 +1,6 @@
 """Camera stream: frame metadata plus a reference to the video file."""
 
+import pathlib
 import typing as t
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -7,7 +8,7 @@ from dataclasses import dataclass
 import pandas as pd
 from cv2 import CAP_PROP_FRAME_COUNT, CAP_PROP_FRAME_HEIGHT, CAP_PROP_FRAME_WIDTH, VideoCapture
 
-from .base import Reader, StreamPath, local_file
+from .base import FolderListings, Reader, StreamPath, _list_folder, local_file, resolve_path
 
 
 @dataclass(frozen=True)
@@ -109,17 +110,42 @@ class Camera(Reader[CameraData]):
             FileNotFoundError: If no video file matching the specified name is found.
         """
         root = self.resolved_path
-        with (root / (self.metadata_name + ".csv")).open("r", encoding="utf-8", newline="") as f:
+        metadata_path = resolve_path(root, pathlib.PurePath(self.metadata_name + ".csv"))
+        with metadata_path.open("r", encoding="utf-8", newline="") as f:
             metadata = pd.read_csv(f, header=0)
         required_columns = {"ReferenceTime", "CameraFrameNumber", "CameraFrameTime"}
         if not required_columns.issubset(metadata.columns):
             raise ValueError(f"Metadata is missing required columns: {required_columns - set(metadata.columns)}")
         metadata.set_index("ReferenceTime", inplace=True)
 
-        candidates = list(root.glob(f"{self.video_name}.*"))
+        candidates = self._video_candidates(root)
         if len(candidates) == 0:
             raise FileNotFoundError(f"No video file found with name '{self.video_name}' and any extension in {root}")
         return CameraData(metadata=metadata, video_path=candidates[0])
+
+    def _video_candidates(self, root: StreamPath) -> list[StreamPath]:
+        """Find the video files named ``video_name`` with any extension.
+
+        An exact match of the name is preferred. Otherwise the folder is listed and each entry
+        whose stem differs from ``video_name`` only in case is resolved through ``resolve_path``
+        (which warns about the case drift).
+
+        Args:
+            root: The camera folder.
+
+        Returns:
+            The video files, sorted by name.
+        """
+        exact = sorted(root.glob(f"{self.video_name}.*"), key=lambda path: path.name)
+        if exact:
+            return exact
+        folded = self.video_name.casefold()
+        listings: FolderListings = {}
+        names = listings[str(root)] = _list_folder(root)
+        suffixes = sorted({pathlib.PurePath(n).suffix for n in names if pathlib.PurePath(n).stem.casefold() == folded})
+        return [
+            resolve_path(root, pathlib.PurePath(self.video_name + suffix), listings=listings) for suffix in suffixes
+        ]
 
     def _describe_details(self) -> dict[str, t.Any]:
         """Frame count and frame rate from the metadata; never opens the video.
