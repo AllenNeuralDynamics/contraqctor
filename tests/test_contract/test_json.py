@@ -199,3 +199,46 @@ def test_software_events_defaults(tmp_path):
 def test_describe_details_empty(tmp_path):
     assert Json("x.json")._describe_details() == {}
     assert ManyPydanticModel("x.json", model=pydantic.BaseModel)._describe_details() == {}
+
+
+class _Reward(pydantic.BaseModel):
+    amount: float
+
+
+def _write_events(path):
+    lines = [json.dumps({"name": "reward", "timestamp": float(i), "data": {"amount": i}}) for i in range(2)]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def test_many_pydantic_as_models(tmp_path):
+    (tmp_path / "m.jsonl").write_text('{"k": 1, "t": 10}\n{"k": 2, "t": 20}\n')
+
+    class M(pydantic.BaseModel):
+        k: int
+        t: int
+
+    df = ManyPydanticModel(tmp_path / "m.jsonl", model=M, index="t", as_models=True).data
+    assert list(df.columns) == ["model"]
+    assert df.index.name == "t"
+    assert list(df.index) == [10, 20]
+    assert list(df["model"]) == [M(k=1, t=10), M(k=2, t=20)]
+
+    df = ManyPydanticModel(tmp_path / "m.jsonl", model=M, as_models=True, model_column="obj").data
+    assert list(df.columns) == ["obj"]
+    assert list(df.index) == [0, 1]
+
+
+def test_software_events_generic_parses_typed_data(tmp_path):
+    _write_events(tmp_path / "e.json")
+    stream = SoftwareEvents[_Reward](tmp_path / "e.json", as_models=True)
+    df = stream.data
+    assert df.index.name == "timestamp"
+    assert [e.data for e in df["model"]] == [_Reward(amount=0), _Reward(amount=1)]
+    assert stream._clone().model is stream.model
+
+
+def test_software_events_default_unchanged(tmp_path):
+    _write_events(tmp_path / "e.json")
+    df = SoftwareEvents(tmp_path / "e.json").data
+    assert "data" in df.columns
+    assert df["data"].iloc[1] == {"amount": 1}
