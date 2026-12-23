@@ -92,5 +92,5 @@ versions before 0.7. The [examples](https://github.com/AllenNeuralDynamics/contr
 uv sync
 uv run pytest
 uv run ruff check . && uv run ruff format --check .
-uv run --group docs mkdocs build --strict
+uv run --group docs docs/build.py && uv run --group docs zensical build --strict
 ```
