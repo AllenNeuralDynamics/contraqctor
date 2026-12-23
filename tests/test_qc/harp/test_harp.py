@@ -298,6 +298,23 @@ class TestHarpDeviceTestSuite:
         result = suite.test_request_response()
         assert result.status == Status.SKIPPED
 
+    def test_request_response_reports_only_missed_requests(self, mock_harp_device, mock_harp_device_commands):
+        """Failure context lists only the unanswered requests, not every request timestamp."""
+        suite = HarpDeviceTestSuite(mock_harp_device, mock_harp_device_commands)
+        # Requests at 1.0, 1.1, 1.2; replies only for the first and last.
+        test_reg_df = pd.DataFrame(
+            {"value": [1, 3], "message_type": ["Write", "Write"]},
+            index=pd.Index([1.05, 1.25], name="Seconds"),
+        )
+        mock_harp_device._registers["TestReg"] = MockHarpRegister("TestReg", test_reg_df)
+
+        result = suite.test_request_response()
+        assert result.status == Status.FAILED
+        (error,) = [e for e in result.context["register_errors"] if e["register"] == "TestReg"]
+        assert error["missed_count"] == 1
+        assert error["missed_requests_timestamps"] == ["1.100000"]
+        assert "requests_timestamps" not in error
+
     def test_request_response_skips_absent_commands(self, mock_harp_device, tmp_path):
         """An absent optional commands device takes the same skip path as None."""
         commands = optional(HarpDevice(tmp_path / "missing.harp")).load()
