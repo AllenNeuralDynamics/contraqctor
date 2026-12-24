@@ -77,9 +77,13 @@ from contraqctor.qc.results import read_results
 
 write_quality_control(
     read_results("qc_output/my_asset"),
-    "qc_output/my_asset/quality_control.json",
+    "qc_output/quality_control.json",
     modality={"name": "Behavior", "abbreviation": "behavior"},
+    results_folder="qc_output/my_asset",
+    allow_failures=True,
 )
 ```
 
 Each result that was not skipped becomes one AIND metric named by its key; `passed` and `warning` map to `Pass`, `failed` and `error` to `Fail`. aind-data-schema is not a dependency.
+
+A metric's `reference` is its first figure. Pass `results_folder` so the reference points at the figure inside the results folder, relative to `quality_control.json` (here `my_asset/assets/<file>.png`); nothing is copied. `allow_failures=True` tags every metric `qc_policy: allow_failure` and lists that tag in `allow_tag_failures`, so failing metrics are reported without failing the asset's overall QC.
