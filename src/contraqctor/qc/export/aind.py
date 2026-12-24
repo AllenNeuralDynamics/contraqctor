@@ -8,6 +8,7 @@ and defaults are copied; aind-data-schema's validators are not.
 
 import json
 import os
+import posixpath
 from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
@@ -20,6 +21,9 @@ DESCRIBED_BY = (
     "aind_data_schema/core/quality_control.py"
 )
 STAGE = "Raw data"
+
+ALLOW_FAILURE_TAG = ("qc_policy", "allow_failure")
+"""Tag ``(key, value)`` added to every metric by ``allow_failures=True``, and listed in ``allow_tag_failures``."""
 
 StatusLiteral = Literal["Pass", "Fail", "Pending"]
 
@@ -122,7 +126,15 @@ def _metric_name(entry: ResultEntry) -> str:
     return key
 
 
-def _metric(entry: ResultEntry, *, modality: dict[str, str], evaluator: str, results: ResultsFile) -> QCMetric:
+def _metric(
+    entry: ResultEntry,
+    *,
+    modality: dict[str, str],
+    evaluator: str,
+    results: ResultsFile,
+    reference_prefix: str | None,
+    allow_failures: bool,
+) -> QCMetric:
     """Convert a result to a metric.
 
     Args:
@@ -130,6 +142,8 @@ def _metric(entry: ResultEntry, *, modality: dict[str, str], evaluator: str, res
         modality: AIND modality object, as a dict.
         evaluator: Name recorded as the evaluator of the status.
         results: The results file the entry belongs to.
+        reference_prefix: ``/``-separated path prepended to the artifact path, or ``None``.
+        allow_failures: Whether to add the ``ALLOW_FAILURE_TAG``.
 
     Returns:
         QCMetric: The metric.
@@ -140,6 +154,11 @@ def _metric(entry: ResultEntry, *, modality: dict[str, str], evaluator: str, res
     }
     if entry.status == "warning":
         tags["contraqctor_status"] = "warning"
+    if allow_failures:
+        tags[ALLOW_FAILURE_TAG[0]] = ALLOW_FAILURE_TAG[1]
+    reference = entry.artifacts[0].path if entry.artifacts else None
+    if reference is not None and reference_prefix:
+        reference = posixpath.normpath(posixpath.join(reference_prefix, reference))
     return QCMetric(
         name=_metric_name(entry),
         modality=modality,
@@ -147,13 +166,18 @@ def _metric(entry: ResultEntry, *, modality: dict[str, str], evaluator: str, res
         value=dict(entry.metrics) if entry.metrics else {"status": entry.status},
         status_history=[QCStatus(evaluator=evaluator, status=_STATUS[entry.status], timestamp=results.created)],
         description=entry.description,
-        reference=entry.artifacts[0].path if entry.artifacts else None,
+        reference=reference,
         tags=tags,
     )
 
 
 def to_quality_control(
-    results: ResultsFile, *, modality: dict[str, str], evaluator: str = "contraqctor"
+    results: ResultsFile,
+    *,
+    modality: dict[str, str],
+    evaluator: str = "contraqctor",
+    reference_prefix: str | None = None,
+    allow_failures: bool = False,
 ) -> dict[str, Any]:
     """Convert QC results to an AIND ``quality_control.json`` document.
 
@@ -162,11 +186,20 @@ def to_quality_control(
     ``contraqctor_status: warning``); failed and errored results get ``Fail``.
     Metrics are tagged with their ``group`` and ``suite`` and grouped by ``group``.
 
+    A metric's ``reference`` is its first artifact's path. Artifact paths are relative to
+    the results folder, while AIND resolves references relative to ``quality_control.json``;
+    pass ``reference_prefix`` (the results folder as seen from the document) to bridge the two.
+    ``write_quality_control`` computes it for you.
+
     Args:
         results: The QC results.
         modality: AIND modality object as a dict, e.g.
             ``Modality.BEHAVIOR.model_dump(mode="json")`` from ``aind_data_schema_models``.
         evaluator: Name recorded as the evaluator of every status.
+        reference_prefix: ``/``-separated path prepended to each artifact path in ``reference``.
+            ``None`` keeps the paths relative to the results folder.
+        allow_failures: Tag every metric with ``ALLOW_FAILURE_TAG`` and list it in
+            ``allow_tag_failures``, so failing metrics are reported without failing the overall QC.
 
     Returns:
         dict[str, Any]: The JSON-compatible ``QualityControl`` document.
@@ -183,27 +216,71 @@ def to_quality_control(
         ```
     """
     metrics = [
-        _metric(entry, modality=modality, evaluator=evaluator, results=results)
+        _metric(
+            entry,
+            modality=modality,
+            evaluator=evaluator,
+            results=results,
+            reference_prefix=reference_prefix,
+            allow_failures=allow_failures,
+        )
         for entry in results.results
         if entry.status != "skipped"
     ]
-    return QualityControl(metrics=metrics, default_grouping=["group"]).model_dump(mode="json")
+    allow_tag_failures = [":".join(ALLOW_FAILURE_TAG)] if allow_failures else []
+    return QualityControl(
+        metrics=metrics, default_grouping=["group"], allow_tag_failures=allow_tag_failures
+    ).model_dump(mode="json")
 
 
 def write_quality_control(
-    results: ResultsFile, path: str | os.PathLike, *, modality: dict[str, str], evaluator: str = "contraqctor"
+    results: ResultsFile,
+    path: str | os.PathLike,
+    *,
+    modality: dict[str, str],
+    evaluator: str = "contraqctor",
+    results_folder: str | os.PathLike | None = None,
+    allow_failures: bool = False,
 ) -> None:
     """Write QC results as an AIND ``quality_control.json`` file.
 
-    Parent folders of ``path`` are created if needed.
+    Parent folders of ``path`` are created if needed. Artifacts are not copied: with
+    ``results_folder``, each ``reference`` points at the artifact inside the results folder,
+    relative to ``path``.
 
     Args:
         results: The QC results.
         path: Path of the file to write.
         modality: AIND modality object, as a dict.
         evaluator: Name recorded as the evaluator of every status.
+        results_folder: The folder ``results`` was read from. ``None`` keeps the references
+            relative to the results folder (correct only when ``path`` is inside it).
+        allow_failures: See ``to_quality_control``.
+
+    Examples:
+        ```python
+        write_quality_control(
+            read_results("out/raw_qc"),
+            "out/quality_control.json",
+            modality={"name": "Behavior", "abbreviation": "behavior"},
+            results_folder="out/raw_qc",
+            allow_failures=True,
+        )
+        # references read "raw_qc/assets/<file>.png"
+        ```
     """
-    document = to_quality_control(results, modality=modality, evaluator=evaluator)
+    reference_prefix = None
+    if results_folder is not None:
+        document_folder = os.path.dirname(os.path.abspath(os.fspath(path)))
+        relative = os.path.relpath(os.path.abspath(os.fspath(results_folder)), document_folder)
+        reference_prefix = relative.replace(os.sep, "/")
+    document = to_quality_control(
+        results,
+        modality=modality,
+        evaluator=evaluator,
+        reference_prefix=reference_prefix,
+        allow_failures=allow_failures,
+    )
     os.makedirs(os.path.dirname(os.fspath(path)) or ".", exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(document, f, indent=2)

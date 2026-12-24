@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from contraqctor.qc.export import SCHEMA_VERSION, to_quality_control, write_quality_control
+from contraqctor.qc.export import ALLOW_FAILURE_TAG, SCHEMA_VERSION, to_quality_control, write_quality_control
 from contraqctor.qc.results import ResultsFile
 
 BEHAVIOR = {"name": "Behavior", "abbreviation": "behavior"}
@@ -125,6 +125,34 @@ def test_output_is_json_serializable(tmp_path):
     assert json.loads(path.read_text(encoding="utf-8")) == to_quality_control(_results(), modality=BEHAVIOR)
 
 
+def test_references_point_into_the_results_folder(tmp_path):
+    path = tmp_path / "out" / "quality_control.json"
+    write_quality_control(_results(), path, modality=BEHAVIOR, results_folder=tmp_path / "out" / "raw_qc")
+    metrics = _by_name(json.loads(path.read_text(encoding="utf-8")))
+    assert metrics["EventsQc.test_rate @ Behavior.Events"]["reference"] == "raw_qc/assets/a.png"
+    assert metrics["EventsQc.test_gaps @ Behavior.Events"]["reference"] is None
+
+
+def test_references_from_inside_the_results_folder(tmp_path):
+    path = tmp_path / "raw_qc" / "quality_control.json"
+    write_quality_control(_results(), path, modality=BEHAVIOR, results_folder=tmp_path / "raw_qc")
+    metrics = _by_name(json.loads(path.read_text(encoding="utf-8")))
+    assert metrics["EventsQc.test_rate @ Behavior.Events"]["reference"] == "assets/a.png"
+
+
+def test_reference_prefix():
+    metrics = _by_name(to_quality_control(_results(), modality=BEHAVIOR, reference_prefix="../raw_qc"))
+    assert metrics["EventsQc.test_rate @ Behavior.Events"]["reference"] == "../raw_qc/assets/a.png"
+
+
+def test_allow_failures():
+    document = to_quality_control(_results(), modality=BEHAVIOR, allow_failures=True)
+    key, value = ALLOW_FAILURE_TAG
+    assert document["allow_tag_failures"] == [f"{key}:{value}"]
+    assert all(metric["tags"][key] == value for metric in document["metrics"])
+    assert to_quality_control(_results(), modality=BEHAVIOR)["allow_tag_failures"] == []
+
+
 def test_import_without_aind_data_schema_or_pyarrow(monkeypatch):
     import contraqctor.qc
 
@@ -150,3 +178,13 @@ def test_validates_with_aind_data_schema():
     assert len(qc.metrics) == 4
     assert qc.status["group:Behavior"] == "Fail"
     assert qc.status["contraqctor_status:warning"] == "Pass"
+
+
+def test_allow_failures_passes_with_aind_data_schema():
+    pytest.importorskip("aind_data_schema")
+    from aind_data_schema.core.quality_control import QualityControl
+    from aind_data_schema_models.modalities import Modality
+
+    modality = Modality.BEHAVIOR.model_dump(mode="json")
+    qc = QualityControl.model_validate(to_quality_control(_results(), modality=modality, allow_failures=True))
+    assert qc.evaluate_status() == "Pass"
